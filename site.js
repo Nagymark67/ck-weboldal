@@ -301,6 +301,17 @@
   if (eventList) {
     let events = getAllCalendarEvents();
     fetchRemoteEvents();
+    const yearPicker = document.getElementById('eventYear');
+    const calendarTitle = document.getElementById('calendarTitle');
+    const previousMonth = document.getElementById('previousMonth');
+    const nextMonthButton = document.getElementById('nextMonth');
+    const noEvents = document.getElementById('noEvents');
+    let month = Number(calendar?.dataset.month ?? new Date().getMonth());
+    const setYear = (year) => {
+      if (!yearPicker) return;
+      if (!Array.from(yearPicker.options).some((option) => option.value === String(year))) yearPicker.add(new Option(String(year), String(year)));
+      yearPicker.value = String(year);
+    };
 
     let deletedEventIds = [];
     try {
@@ -384,11 +395,6 @@
       events = getAllCalendarEvents();
       const query = (search?.value || '').trim().toLocaleLowerCase('hu-HU');
       const visible = events.filter((event) => `${event.title} ${event.location} ${formatDate(event.date)}`.toLocaleLowerCase('hu-HU').includes(query));
-      const yearPicker = document.getElementById('eventYear');
-      const calendarTitle = document.getElementById('calendarTitle');
-      const previousMonth = document.getElementById('previousMonth');
-      const nextMonthButton = document.getElementById('nextMonth');
-      const noEvents = document.getElementById('noEvents');
       const today = new Date();
       const minimumYear = Math.min(2026, today.getFullYear());
       const currentYear = today.getFullYear();
@@ -397,13 +403,10 @@
         years.forEach((year) => yearPicker.add(new Option(String(year), String(year))));
         yearPicker.value = String(targetDate ? targetDate.getFullYear() : currentYear);
       }
-      let month = targetDate ? targetDate.getMonth() : Number(calendar?.dataset.month ?? today.getMonth());
-      const setYear = (year) => {
-        if (!yearPicker) return;
-        if (!Array.from(yearPicker.options).some((option) => option.value === String(year))) yearPicker.add(new Option(String(year), String(year)));
-        yearPicker.value = String(year);
-      };
-      if (targetDate) setYear(targetDate.getFullYear());
+      if (targetDate) {
+        month = targetDate.getMonth();
+        setYear(targetDate.getFullYear());
+      }
 
       const renderCalendar = () => {
         const year = Number(yearPicker?.value || currentYear);
@@ -453,14 +456,33 @@
         renderEventDetails(visible, selectedDate);
         if (noEvents) noEvents.hidden = monthEvents.length > 0;
       };
-      yearPicker?.addEventListener('change', () => { month = 0; renderCalendar(); });
-      previousMonth?.addEventListener('click', () => { if (month === 0) { setYear(Number(yearPicker.value) - 1); month = 11; } else month -= 1; renderCalendar(); });
-      nextMonthButton?.addEventListener('click', () => { if (month === 11) { setYear(Number(yearPicker.value) + 1); month = 0; } else month += 1; renderCalendar(); });
       renderCalendar();
       if (noEvents) noEvents.hidden = visible.length > 0;
     };
     rerenderEvents = renderEvents;
-    search?.addEventListener('input', renderEvents);
+    yearPicker?.addEventListener('change', () => {
+      month = 0;
+      renderEvents();
+    });
+    previousMonth?.addEventListener('click', () => {
+      if (month === 0) {
+        setYear(Number(yearPicker.value) - 1);
+        month = 11;
+      } else {
+        month -= 1;
+      }
+      renderEvents();
+    });
+    nextMonthButton?.addEventListener('click', () => {
+      if (month === 11) {
+        setYear(Number(yearPicker.value) + 1);
+        month = 0;
+      } else {
+        month += 1;
+      }
+      renderEvents();
+    });
+    search?.addEventListener('input', () => renderEvents());
     renderEvents();
     const eventButton = document.getElementById('addEventButton');
     const eventModal = document.getElementById('eventModal');
