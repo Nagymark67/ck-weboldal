@@ -1,330 +1,133 @@
-# Cantusok Köre Weboldal
+# Cantusok Köre
 
-## PostgreSQL deployment
+A Cantusok Köre baráti társaság weboldala és Android alkalmazása.
 
-The Express API uses PostgreSQL. Set one `DATABASE_URL` connection string
-instead of separate MySQL variables:
-
-```powershell
-$env:DATABASE_URL = 'postgresql://user:password@host:5432/database?sslmode=require'
-npm install
-npm start
-```
-
-The server creates the required tables and roles automatically at startup.
-Supabase, Neon, and Render PostgreSQL provide connection URLs suitable for
-this configuration. Keep `DATABASE_URL` in the hosting provider's secret
-environment variables; never commit it.
-
-The initial all-time admin is also configured through environment variables.
-Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and a strong random `SESSION_SECRET`
-before starting the server. If the configured admin username already exists,
-startup preserves that account and only ensures its all-time-admin role.
-
-For Render, add these values under **Environment → Environment Variables** for
-the service; do not commit a `.env` file or put real credentials in
-`.env.example`:
-
-```text
-DATABASE_URL=<Render PostgreSQL connection string>
-ADMIN_USERNAME=<your admin username>
-ADMIN_PASSWORD=<a new strong admin password>
-SESSION_SECRET=<a long random session secret>
-NODE_ENV=production
-```
-
-### Google Drive photo imports
-
-The admin page can import a random batch of images from the existing
-`KépeCK` folder. Imported files are copied to the server's `uploads` directory
-and are **not published automatically**: an all-time admin must approve each
-image under the pending gallery section.
-
-1. In Google Cloud, enable the Google Drive API and create a service account.
-2. Share the `KépeCK` folder with the service account's e-mail address as a
-   Viewer.
-3. Copy the folder ID from its Drive URL (the text after `/folders/`).
-4. Configure these server-side environment variables:
-
-```text
-GOOGLE_DRIVE_FOLDER_ID=<KépeCK folder ID>
-GOOGLE_SERVICE_ACCOUNT_JSON=<the service-account JSON, kept secret>
-```
-
-For PowerShell, a compact single-line value can be created without committing
-the file:
-
-```powershell
-$env:GOOGLE_SERVICE_ACCOUNT_JSON = (Get-Content .\service-account.json -Raw | ConvertFrom-Json | ConvertTo-Json -Compress)
-```
-
-The admin page's **9 kép importálása** button selects files that have not
-already been imported. It never exposes the service-account credentials to the
-browser. Automatic imports on a multi-day schedule and the rule for replacing
-rejected photos should be added only after the manual import and moderation
-flow is verified.
-
-When using the deployed Supabase API, also apply
-[`supabase/migrations/20261114034000_google_drive_gallery.sql`](./supabase/migrations/20261114034000_google_drive_gallery.sql)
-and set the same two values as Supabase function secrets:
-
-```powershell
-supabase secrets set GOOGLE_DRIVE_FOLDER_ID=<KépeCK folder ID>
-supabase secrets set GOOGLE_SERVICE_ACCOUNT_JSON='<compact service-account JSON>'
-```
+- Weboldal: [cantusokkore.hu](https://cantusokkore.hu)
+- Android alkalmazás azonosító: `hu.cantusokkore.app`
 
 ## Funkciók
 
-### Backend (server.js)
-- **Bejelentkezés**: Felhasználónév és jelszó alapján történő hitelesítés, session kezelés és online felhasználók nyilvántartása.
-- **Online felhasználók lekérdezése**: Jelenleg bejelentkezett felhasználók listájának lekérése.
-- **Kijelentkezés**: Felhasználó kijelentkeztetése, session törlése.
+- **Hírfal** – bejegyzések képekkel és szavazásokkal. Posztolni a Cantus Praeses és a Jegyző tud.
+- **Eseménynaptár** – a heti daltanítások és a közösségi események egy helyen, Google Naptárba menthetően.
+- **Daloskönyv** – beépített PDF olvasó lapozással, nagyítással, dalcím-keresővel és teljes képernyős móddal.
+- **Nótarulett** – véletlenszerű nótaválasztó az összejövetelekre.
+- **Fotógaléria** – a tagok képeket tölthetnek fel, amelyek adminisztrátori jóváhagyás után jelennek meg. Képek a közös Google Drive mappából is importálhatók.
+- **Felhasználók és jogosultságok** – regisztráció, bejelentkezés, szerepkörök (`all-time admin`, `cantus_praeses`, `jegyzo`, `tag`) és az éppen online tagok listája.
+- **Értesítések (Android)** – push értesítés új bejegyzésről és új eseményről, valamint emlékeztető az esemény előtti este 20:00-kor és egy órával a kezdés előtt.
 
-### Frontend (index.html)
-- **Bejelentkezési űrlap**: Egyszerű felhasználói belépés.
-- **Navigáció és tartalom**: Rólunk, Tagok listája, Kapcsolat szekciók.
-- **Tagok listája**: Alapító és rendes tagok felsorolása.
+## Felépítés
 
-### Stílusok (ck_fooldal.css)
-- Modern, letisztult és reszponzív webes megjelenés.
+| Rész | Technológia |
+| --- | --- |
+| Frontend | HTML, CSS, JavaScript, PDF.js |
+| API | Supabase Edge Function (`supabase/functions/api/index.ts`) |
+| Helyi / saját szerver | Node.js + Express (`server.js`) |
+| Adatbázis | PostgreSQL (Supabase) |
+| Mobilalkalmazás | Capacitor (Android) |
+| Push értesítések | Firebase Cloud Messaging |
 
-## Mobilalkalmazás (Capacitor / Android)
+A weboldalt a GitHub Pages szolgálja ki, az API a Supabase-en fut. Az API címe az [`api-config.js`](./api-config.js) fájlban van beállítva.
 
-A weboldal közvetlenül Android alkalmazásként is használható a Capacitor segítségével:
-- A natív `android/` projekt helyi build-eszköz; a `.gitignore` miatt nem kerül a weboldal repójába.
-- A webes forrás, a Capacitor konfiguráció és a build-szkriptek maradnak verziókezelve.
-- **Alkalmazás-azonosító (App ID)**: `hu.cantusokkore.app`
-- **Alkalmazás neve**: Cantusok Köre
-- **Natív funkciók**:
-  - Cantusok Köre címeres egyedi indítóikonok és indítóképernyő (Splash Screen)
-  - Bordó (`#4b0000`) státuszbár integráció
-  - Hardveres Android vissza-gomb kezelés (előbb a megnyitott modálok/fiók fiók záródik be, utána lapoz vissza, vagy lép ki a főoldalról)
-  - Notchek és lekerekített kijelzők (safe-area) támogatása
+## Helyi fejlesztés
 
-### Hasznos parancsok:
-- **Webes fájlok előkészítése**: `npm run build`
-- **Szinkronizálás az Android projekttel**: `npm run cap:sync`
-- **Megnyitás Android Studio-ban**: `npm run cap:open` (vagy az `android` mappa megnyitása)
-- **Debug APK építése parancssorból**:
-  ```powershell
-  cd android
-  .\gradlew.bat assembleDebug
-  ```
-  A kész telepíthető APK itt található: `android/app/build/outputs/apk/debug/app-debug.apk`
+Szükséges: Node.js és egy PostgreSQL adatbázis.
 
-Ha az `android/` mappa új gépen hiányzik, egyszer kell létrehozni a helyi natív projektet:
+```powershell
+npm install
+
+$env:DATABASE_URL = 'postgresql://felhasznalo:jelszo@host:5432/adatbazis?sslmode=require'
+$env:SESSION_SECRET = '<hosszú, véletlenszerű szöveg>'
+$env:ADMIN_USERNAME = '<admin felhasználónév>'
+$env:ADMIN_PASSWORD = '<erős jelszó>'
+
+npm start
+```
+
+Az Express szerver induláskor létrehozza a szükséges táblákat és szerepköröket. Ha a megadott admin felhasználó már létezik, a szerver nem írja felül, csak biztosítja a jogosultságát.
+
+Valódi jelszót, kulcsot vagy `.env` fájlt soha ne tegyél fel a repóba.
+
+## Android alkalmazás
+
+```powershell
+npm run build       # webes fájlok előkészítése a www/ mappába
+npm run cap:sync    # szinkronizálás az Android projekttel
+npm run build:apk   # debug APK fordítása
+npm run cap:open    # megnyitás Android Studióban
+```
+
+Az elkészült APK helye: `android/app/build/outputs/apk/debug/cantusokkore.apk`
+
+Ha az `android/` mappa hiányzik (például új gépen), először hozd létre:
+
 ```powershell
 npx cap add android
 npm run cap:sync
 ```
 
----
+A push értesítésekhez a Firebase konzolból letöltött `google-services.json` fájlnak az `android/app/` mappában kell lennie.
 
-További részletekért és a teljes funkciólistáért tekintsd meg a [forráskódot a GitHubon](https://github.com/Nagymark67/ck-weboldal/search?q=function).
+## Supabase API telepítése
 
-## Licenc
-A projekt 2025-ig védett. Minden jog fenntartva.
-
-## Database setup
-
-The Express server creates its PostgreSQL tables automatically at startup.
-The older `db_init.sql` file is retained only for legacy MySQL installations.
-
-## Legacy MySQL setup
-
-The following XAMPP instructions apply only to older versions of the project
-that used MySQL. They are not needed by the current PostgreSQL server.
-
-1. Download and install XAMPP from https://www.apachefriends.org/index.html (choose Windows).
-2. Start the Apache and MySQL services from the XAMPP Control Panel.
-3. Open phpMyAdmin (http://localhost/phpmyadmin) and run the SQL in `db_init.sql` or use the Import UI to load the file.
-4. Update `.env` (or set environment variables) to match your MySQL credentials. XAMPP's MySQL usually has user `root` with an empty password.
-
-Example (PowerShell) to set env vars for the current session:
-
-```powershell
-$env:DB_HOST = '127.0.0.1'
-$env:DB_USER = 'root'
-$env:DB_PASS = ''
-$env:DB_NAME = 'users'
-$env:PORT = '3000'
-npm start
-```
-
-## Expose your local server with ngrok
-
-1. Download ngrok from https://ngrok.com and sign up to get an auth token.
-2. Authenticate ngrok (once):
-
-```powershell
-ngrok authtoken <YOUR_AUTH_TOKEN>
-```
-
-3. Start your Node server locally (npm start), then in another terminal run:
-
-```powershell
-ngrok http 3000
-```
-
-4. ngrok will show a public URL (https://something.ngrok.io). Use that URL to share your site or test webhooks.
-
-Notes:
-- When using ngrok from a different origin, consider setting `CORS_ALLOW_ALL=1` in your environment (for development only).
-- Do NOT expose production databases or secrets through ngrok without appropriate security.
-
-## Streamlit app
-
-The Streamlit app provides separate Home, Login, and Register pages and uses
-the existing Express API for authentication, registration, and the post feed.
-The Express API retains each browser session's login cookie. PostgreSQL and Express
-must both be running before the feed and account forms can work.
-
-On Windows, start Express in one PowerShell terminal from the project folder.
-Install Node.js first if `node` or `npm` is not recognized. Configure `DATABASE_URL` for PostgreSQL, then start the API:
-
-```powershell
-$env:DATABASE_URL = 'postgresql://user:password@host:5432/database?sslmode=require'
-$env:PORT = '3000'
-npm install
-npm start
-```
-
-Leave that terminal running. In a second terminal, start Streamlit:
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-$env:CK_API_BASE_URL = 'http://localhost:3000'
-python -m streamlit run streamlit_app.py
-```
-
-Open the Streamlit URL (usually <http://localhost:8501>). `localhost` works
-only when Streamlit and Express run on the same computer. For a hosted
-Streamlit app, set `CK_API_BASE_URL` to an Express API URL that the Streamlit
-host can reach; the hosted app's `localhost` is not your personal computer.
-Do not expose a development database or API publicly without securing it.
-
-## Supabase Edge Function backend
-
-The repository includes a Supabase Edge Function implementation in
-[`supabase/functions/api/index.ts`](./supabase/functions/api/index.ts). It
-uses the existing `registered_users`, `roles`, `user_roles`, `posts`, and
-`gallery_images` tables; it does not create replacement tables.
-
-To deploy it:
-
-1. In Supabase, create a Storage bucket named `uploads` and make it public,
-   or update the function if the bucket should use signed URLs.
-2. Install and authenticate the Supabase CLI, then link the existing project:
+1. Hozz létre egy nyilvános `uploads` nevű Storage bucketet.
+2. Futtasd le a [`supabase/migrations`](./supabase/migrations) mappában lévő SQL fájlokat a Supabase SQL Editorban.
+3. Állítsd be a titkos változókat:
 
    ```powershell
    supabase login
-   supabase link --project-ref <your-project-ref>
-   ```
+   supabase link --project-ref <project-ref>
 
-3. Add the function secrets. `PROJECT_URL` is your Supabase project URL
-   (for example `https://abc123.supabase.co`) and `SECRET_KEY` is the
-   project's server-side secret key; never put them in frontend files:
-
-   ```powershell
    supabase secrets set PROJECT_URL=https://<project-ref>.supabase.co
-   supabase secrets set SECRET_KEY=<supabase-secret-key>
-   supabase secrets set SESSION_SECRET=<long-random-value>
+   supabase secrets set SECRET_KEY=<service role kulcs>
+   supabase secrets set SESSION_SECRET=<hosszú, véletlenszerű szöveg>
    supabase secrets set CORS_ORIGINS=https://cantusokkore.hu,https://www.cantusokkore.hu
+   supabase secrets set FIREBASE_SERVICE_ACCOUNT=<Firebase service account JSON>
    ```
 
-   For admin password reset e-mails, also configure the SMTP provider:
-
-   ```powershell
-   supabase secrets set SMTP_HOST=<smtp-host>
-   supabase secrets set SMTP_PORT=587
-   supabase secrets set SMTP_SECURE=false
-   supabase secrets set SMTP_USER=<smtp-username>
-   supabase secrets set SMTP_PASS=<smtp-password-or-app-password>
-   supabase secrets set SMTP_FROM=<verified-sender-address>
-   ```
-
-   For Gmail, use an app password rather than the normal account password.
-   The sender address must be accepted by the SMTP provider.
-
-4. Deploy the function:
+4. Telepítsd a függvényt:
 
    ```powershell
    supabase functions deploy api
    ```
 
-   The function URL is
-   `https://<project-ref>.supabase.co/functions/v1/api`.
-
-5. Edit [`api-config.js`](./api-config.js) and replace
-   `YOUR_PROJECT_REF` with the existing Supabase project reference. Do not
-   put `SECRET_KEY` in this file.
-
-6. Test the API before publishing the frontend:
+5. Ellenőrzés:
 
    ```powershell
    curl.exe https://<project-ref>.supabase.co/functions/v1/api/health
-   curl.exe https://<project-ref>.supabase.co/functions/v1/api/posts
    ```
 
-#### Automatic Edge Function deployment
+A `main` ágra feltöltött, `supabase/functions/` mappát érintő változásokat a GitHub Actions automatikusan telepíti. Ehhez a repó beállításaiban (**Settings → Secrets and variables → Actions**) meg kell adni a `SUPABASE_ACCESS_TOKEN` és `SUPABASE_PROJECT_REF` értékeket.
 
-The repository includes a GitHub Actions workflow at
-`.github/workflows/deploy-supabase-function.yml`. It deploys the `api` function
-after a push to `main` that changes `supabase/functions/**` or the Supabase
-configuration. It does not run for ordinary frontend-only changes.
+A [`supabase/config.toml`](./supabase/config.toml) kikapcsolja a Supabase JWT ellenőrzését, mert az API saját, `HttpOnly` sütis bejelentkezést használ.
 
-Add these two repository secrets under **Settings → Secrets and variables →
-Actions** before using it:
+### Opcionális beállítások
 
-- `SUPABASE_ACCESS_TOKEN`: a Supabase personal access token
-- `SUPABASE_PROJECT_REF`: the Supabase project reference ID
+**Jelszó-visszaállító e-mailek (SMTP):**
 
-The function's runtime secrets (`PROJECT_URL`, `SECRET_KEY`,
-`SESSION_SECRET`, and `CORS_ORIGINS`) remain configured in Supabase and are
-not copied into GitHub.
-
-The included [`supabase/config.toml`](./supabase/config.toml) disables the
-Supabase gateway's JWT requirement because this function authenticates users
-with its own `HttpOnly` signed cookie. Keep the function's route-level
-authorization intact.
-
-### Gallery approvals and multiple uploads
-
-Before deploying the updated function, run the migration in
-[`supabase/migrations/20261101220000_gallery_approval.sql`](./supabase/migrations/20261101220000_gallery_approval.sql)
-in the existing Supabase SQL Editor:
-
-```sql
-ALTER TABLE gallery_images
-  ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT TRUE;
+```powershell
+supabase secrets set SMTP_HOST=<smtp szerver>
+supabase secrets set SMTP_PORT=587
+supabase secrets set SMTP_SECURE=false
+supabase secrets set SMTP_USER=<felhasználónév>
+supabase secrets set SMTP_PASS=<jelszó vagy alkalmazásjelszó>
+supabase secrets set SMTP_FROM=<feladó címe>
 ```
 
-Existing gallery rows remain approved. Users with the `Tag` status or role may
-upload up to 10 gallery images at once; those images remain hidden until an
-all-time admin approves them from `admin.html`. Post uploads remain available
-to the existing content roles and support up to 5 attachments.
+Gmail esetén alkalmazásjelszót kell használni, nem a fiók normál jelszavát.
 
-Users with the `all-time admin`, `cantus_praeses`, or `jegyzo` role can delete
-gallery images. The site shows currently online signed-in users and refreshes
-their presence every 20 seconds; entries expire after 60 seconds without a
-heartbeat.
+**Képimport Google Drive-ból:**
 
-Run [`supabase/migrations/20261101223000_online_users.sql`](./supabase/migrations/20261101223000_online_users.sql)
-before deploying this presence feature.
+1. A Google Cloudban kapcsold be a Google Drive API-t, és hozz létre egy service accountot.
+2. Oszd meg a képeket tartalmazó mappát a service account e-mail címével (megtekintő jogosultsággal).
+3. Állítsd be a változókat:
 
-### Streamlit Community Cloud
+   ```powershell
+   supabase secrets set GOOGLE_DRIVE_FOLDER_ID=<a mappa azonosítója az URL-ből>
+   supabase secrets set GOOGLE_SERVICE_ACCOUNT_JSON=<service account JSON>
+   ```
 
-Community Cloud hosts the Streamlit interface, not this Express API. Deploy
-Express and PostgreSQL separately to hosts that provide a
-reachable HTTPS API URL. In Streamlit Community Cloud, open the app's
-**Settings → Secrets** and add:
+Az importált képek csak adminisztrátori jóváhagyás után jelennek meg a galériában.
 
-```toml
-CK_API_BASE_URL = "https://your-express-api.example.com"
-```
+## Licenc
 
-Do not use `http://localhost:3000` there: it points to the Streamlit host, not
-your computer. Never put database credentials or other secrets in the Git
-repository.
+© 2026 Cantusok Köre. Minden jog fenntartva.
