@@ -396,6 +396,8 @@ body.drawer-open .drawer-backdrop { display: block; }
 .form-card h2 { margin-top: 0; color: var(--wine); text-align: center; }
 .form-card form { display: grid; gap: 14px; }
 .form-card input, .form-card select, .form-card textarea { width: 100%; border: 1px solid #d9cece; border-radius: 10px; padding: 12px 14px; background: #fff; }
+.form-card .email-notification-opt-in { display: flex; align-items: flex-start; gap: .65rem; color: var(--ink); font-size: .9rem; line-height: 1.4; }
+.form-card .email-notification-opt-in input { flex: 0 0 auto; width: auto; margin: .2rem 0 0; padding: 0; accent-color: var(--wine); }
 .password-field { position: relative; display: block; width: 100%; }
 .password-field input { display: block; padding-right: 52px; }
 .form-card .password-toggle { position: absolute; top: 50%; right: 8px; z-index: 1; width: 32px; height: 32px; transform: translateY(-50%); border: 0; border-radius: 50%; padding: 0; background: transparent; color: var(--wine); font-size: .9rem; line-height: 1; cursor: pointer; }

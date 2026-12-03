@@ -242,9 +242,11 @@ app.use((err, req, res, next) => {
 
 
 app.post('/register', async (req, res) => {
-  const { username, password, status, email } = req.body;
+  const { username, password, status, email, emailNotificationsEnabled } = req.body;
   if (!username || !password || !status) return res.status(400).json({ message: 'Hiányzó adatok!' });
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) return res.status(400).json({ message: 'Érvénytelen e-mail cím.' });
+  if (emailNotificationsEnabled !== undefined && typeof emailNotificationsEnabled !== 'boolean') return res.status(400).json({ message: 'Az e-mail értesítési beállítás érvénytelen.' });
+  if (emailNotificationsEnabled === true && !email) return res.status(400).json({ message: 'E-mail értesítés kéréséhez e-mail cím megadása szükséges.' });
 
   try {
     
@@ -273,7 +275,13 @@ app.post('/register', async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const hashed = await bcrypt.hash(password, salt);
     const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
-    await query('INSERT INTO registered_users (username, password, status, email) VALUES (?, ?, ?, ?)', [username, hashed, status, normalizedEmail]);
+    await query('INSERT INTO registered_users (username, password, status, email, email_notifications_enabled) VALUES (?, ?, ?, ?, ?)', [
+      username,
+      hashed,
+      status,
+      normalizedEmail,
+      emailNotificationsEnabled === true
+    ]);
     let signupEmailSent = false;
     let signupEmailMessage = normalizedEmail ? 'Az e-mail értesítéshez az SMTP nincs beállítva.' : 'Nincs megadva e-mail cím.';
     if (normalizedEmail && smtpTransport) {
@@ -508,7 +516,7 @@ app.get('/me', (req, res) => {
       status,
       isAllTimeAdmin,
       hasEmail: Boolean(rows[0]?.email),
-      emailNotificationsEnabled: rows[0]?.email_notifications_enabled !== false
+      emailNotificationsEnabled: rows[0]?.email_notifications_enabled === true
     });
             } catch (err) {
                 console.error('Error fetching roles for /me', err);
@@ -536,7 +544,7 @@ app.put('/me/email-preferences', async (req, res) => {
     res.json({
       success: true,
       hasEmail: Boolean(rows[0].email),
-      emailNotificationsEnabled: rows[0].email_notifications_enabled !== false
+      emailNotificationsEnabled: rows[0].email_notifications_enabled === true
     });
   } catch (err) {
     console.error('Error updating email notification preference:', err);
@@ -615,7 +623,7 @@ async function sendEventCreatedEmail(event, visibility) {
        GROUP BY u.id, u.email, u.status, u.email_notifications_enabled`
     );
     const recipients = [...new Set(rows
-      .filter((row) => typeof row.email === 'string' && row.email.trim() && row.email_notifications_enabled !== false && canViewEventVisibility(visibility, {
+      .filter((row) => typeof row.email === 'string' && row.email.trim() && row.email_notifications_enabled === true && canViewEventVisibility(visibility, {
         status: row.status,
         roles: row.roles ? row.roles.split(',') : [],
         isAllTimeAdmin: row.roles?.split(',').includes('all-time admin')
@@ -1065,14 +1073,23 @@ async function ensureSchema() {
         password VARCHAR(255) NOT NULL,
         password_reset_required BOOLEAN NOT NULL DEFAULT FALSE,
         email VARCHAR(254),
-        email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        email_notifications_enabled BOOLEAN NOT NULL DEFAULT FALSE,
         status VARCHAR(255),
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
     await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS password_reset_required BOOLEAN NOT NULL DEFAULT FALSE');
     await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS email VARCHAR(254)');
-    await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE');
+    await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS email_notifications_enabled BOOLEAN NOT NULL DEFAULT FALSE');
+    const [emailPreferenceColumn] = await query(
+      `SELECT column_default FROM information_schema.columns
+       WHERE table_schema = current_schema() AND table_name = 'registered_users'
+         AND column_name = 'email_notifications_enabled'`
+    );
+    if (String(emailPreferenceColumn[0]?.column_default || '').toLowerCase().startsWith('true')) {
+      await query('UPDATE registered_users SET email_notifications_enabled = FALSE');
+    }
+    await query('ALTER TABLE registered_users ALTER COLUMN email_notifications_enabled SET DEFAULT FALSE');
     await query(`
       CREATE TABLE IF NOT EXISTS roles (
         id BIGSERIAL PRIMARY KEY,

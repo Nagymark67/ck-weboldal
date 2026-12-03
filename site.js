@@ -871,11 +871,13 @@
     if (emailPreferenceToggle && emailPreferenceStatus) {
       emailPreferenceToggle.closest('.email-preference').hidden = false;
       emailPreferenceStatus.hidden = false;
-      emailPreferenceToggle.checked = user.emailNotificationsEnabled !== false;
+      emailPreferenceToggle.checked = user.emailNotificationsEnabled === true;
       emailPreferenceToggle.disabled = !user.hasEmail;
-      emailPreferenceStatus.textContent = user.hasEmail
-        ? 'Bármikor leiratkozhatsz vagy újra feliratkozhatsz.'
-        : 'E-mail értesítéshez adj meg e-mail címet a fiókodhoz.';
+      emailPreferenceStatus.textContent = !user.hasEmail
+        ? 'E-mail értesítéshez adj meg e-mail címet a fiókodhoz.'
+        : emailPreferenceToggle.checked
+          ? 'Feliratkoztál az eseményekről szóló e-mail értesítésekre.'
+          : 'Nincs feliratkozva az eseményekről szóló e-mail értesítésekre.';
       emailPreferenceToggle.addEventListener('change', async () => {
         const previousValue = !emailPreferenceToggle.checked;
         emailPreferenceToggle.disabled = true;
@@ -888,7 +890,7 @@
           });
           const result = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(result.message || 'A beállítás mentése nem sikerült.');
-          emailPreferenceToggle.checked = result.emailNotificationsEnabled !== false;
+          emailPreferenceToggle.checked = result.emailNotificationsEnabled === true;
           emailPreferenceStatus.textContent = emailPreferenceToggle.checked
             ? 'Feliratkoztál az eseményekről szóló e-mail értesítésekre.'
             : 'Leiratkoztál az eseményekről szóló e-mail értesítésekről.';

@@ -365,7 +365,7 @@ async function rolesFor(username: string) {
     isAllTimeAdmin: explicit.includes("all-time admin"),
     status: data?.status || null,
     hasEmail: Boolean(data?.email),
-    emailNotificationsEnabled: data?.email_notifications_enabled !== false
+    emailNotificationsEnabled: data?.email_notifications_enabled === true
   };
 }
 
@@ -435,7 +435,7 @@ async function sendEventCreatedEmail(event: EventNotification, visibility: Event
       const roles = (row.user_roles || [])
         .map((entry: { roles?: { role_name?: string } | null }) => entry.roles?.role_name)
         .filter(Boolean) as string[];
-      if (typeof row.email !== "string" || !row.email.trim() || row.email_notifications_enabled === false
+      if (typeof row.email !== "string" || !row.email.trim() || row.email_notifications_enabled !== true
         || !canViewEventVisibility(visibility, { roles, status: row.status })) return [];
       return [row.email.trim()];
     }))];
@@ -489,9 +489,16 @@ app.post("/register", async (req, res) => {
   const password = text(req.body?.password);
   const status = text(req.body?.status);
   const email = text(req.body?.email).trim().toLowerCase() || null;
+  const emailNotificationsEnabled = req.body?.emailNotificationsEnabled === true;
   if (!username || !password || !status) return res.status(400).json({ message: "Hiányzó adatok!" });
   if (status === "Alapító" && !["Simon Gábor", "Barak Antal", "Bodnár Róbert", "Fodor Ferenc", "Czakó Gábor"].includes(username)) {
     return res.status(403).json({ message: "Csak az Alapítóként megadott személyek választhatják ezt a státuszt." });
+  }
+  if (req.body?.emailNotificationsEnabled !== undefined && typeof req.body.emailNotificationsEnabled !== "boolean") {
+    return res.status(400).json({ message: "Az e-mail értesítési beállítás érvénytelen." });
+  }
+  if (emailNotificationsEnabled && !email) {
+    return res.status(400).json({ message: "E-mail értesítés kéréséhez e-mail cím megadása szükséges." });
   }
   try {
     const { data: existing } = await db.from("registered_users").select("id").eq("username", username).maybeSingle();
@@ -500,7 +507,13 @@ app.post("/register", async (req, res) => {
       const { data: taken } = await db.from("registered_users").select("id").eq("status", status).limit(1);
       if (taken?.length) return res.status(403).json({ message: `${status} pozíciót már betöltik.` });
     }
-    const { error } = await db.from("registered_users").insert({ username, password: await bcrypt.hash(password, 10), status, email });
+    const { error } = await db.from("registered_users").insert({
+      username,
+      password: await bcrypt.hash(password, 10),
+      status,
+      email,
+      email_notifications_enabled: emailNotificationsEnabled
+    });
     if (error) throw error;
     let signupEmailSent = false;
     let signupEmailMessage = email ? "Az e-mail értesítéshez az SMTP nincs beállítva." : "Nincs megadva e-mail cím.";
@@ -597,7 +610,7 @@ app.put("/me/email-preferences", async (req, res) => {
   res.json({
     success: true,
     hasEmail: Boolean(data.email),
-    emailNotificationsEnabled: data.email_notifications_enabled !== false
+    emailNotificationsEnabled: data.email_notifications_enabled === true
   });
 });
 

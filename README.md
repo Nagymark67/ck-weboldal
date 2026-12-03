@@ -71,6 +71,7 @@ A push értesítésekhez a Firebase konzolból letöltött `google-services.json
 
 1. Hozz létre egy nyilvános `uploads` nevű Storage bucketet.
 2. Futtasd le a [`supabase/migrations`](./supabase/migrations) mappában lévő SQL fájlokat a Supabase SQL Editorban.
+   Az e-mailes eseményértesítések alapértelmezésben ki vannak kapcsolva; a migráció a meglévő fiókoknál is kikapcsolja őket, ezért a felhasználóknak újra fel kell iratkozniuk a fiókbeállításoknál.
 3. Állítsd be a titkos változókat:
 
    ```powershell
