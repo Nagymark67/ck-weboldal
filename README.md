@@ -96,6 +96,8 @@ A push értesítésekhez a Firebase konzolból letöltött `google-services.json
    curl.exe https://<project-ref>.supabase.co/functions/v1/api/health
    ```
 
+6. E-mail értesítés tesztelése: jelentkezz be az all-time admin fiókkal, majd az [admin felületen](./admin.html) válaszd a „Teszt esemény e-mail küldése” gombot. A teszt csak a bejelentkezett adminisztrátori fiókhoz mentett címre küld levelet, és nem hoz létre naptáreseményt.
+
 A `main` ágra feltöltött, `supabase/functions/` mappát érintő változásokat a GitHub Actions automatikusan telepíti. Ehhez a repó beállításaiban (**Settings → Secrets and variables → Actions**) meg kell adni a `SUPABASE_ACCESS_TOKEN` és `SUPABASE_PROJECT_REF` értékeket.
 
 A [`supabase/config.toml`](./supabase/config.toml) kikapcsolja a Supabase JWT ellenőrzését, mert az API saját, `HttpOnly` sütis bejelentkezést használ.

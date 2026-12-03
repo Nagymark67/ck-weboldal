@@ -63,6 +63,10 @@
         <h1>Admin felület</h1>
         <p class="small">Csak <strong>admin</strong> fiókkal elérhető.</p>
       <div id="notice"></div>
+      <div class="admin-actions" style="margin:12px 0 20px;">
+        <button id="emailNotificationTest" class="button button-outline" type="button">Teszt esemény e-mail küldése</button>
+        <span class="small">Csak a saját fiókodhoz mentett e-mail címre küld; naptáreseményt nem hoz létre.</span>
+      </div>
       <label for="userSearch" class="small">Felhasználó keresése</label>
       <input id="userSearch" type="search" placeholder="Név, e-mail, státusz vagy szerep" autocomplete="off" style="display:block; width:min(520px, 100%); margin:8px 0 16px; border:1px solid var(--surface-border); border-radius:8px; padding:10px; background:var(--paper); color:var(--ink);">
       <div class="admin-table-wrap">
@@ -106,6 +110,26 @@
     if (!me.ok) { document.getElementById('usersBody').innerHTML = '<tr><td colspan="6">Nem vagy bejelentkezve</td></tr>'; return; }
     const md = await me.json();
     if (!md.isAllTimeAdmin) { document.getElementById('usersBody').innerHTML = '<tr><td colspan="6">Nincs jogosultsága ennek az oldalnak az eléréséhez.</td></tr>'; return; }
+
+    const emailNotificationTest = document.getElementById('emailNotificationTest');
+    emailNotificationTest.addEventListener('click', async () => {
+      if (!window.confirm('Teszt esemény értesítést küldesz a saját fiókodhoz mentett e-mail címre?')) return;
+      emailNotificationTest.disabled = true;
+      try {
+        const response = await window.ckApiFetch('/admin/email-notification-test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || 'A teszt e-mail küldése nem sikerült.');
+        showNotice(result.message || 'A teszt értesítés elküldve.');
+      } catch (error) {
+        showNotice(error.message || 'A teszt e-mail küldése nem sikerült.', true);
+      } finally {
+        emailNotificationTest.disabled = false;
+      }
+    });
 
     const res = await window.ckApiFetch('/admin/users');
     if (!res.ok) { document.getElementById('usersBody').innerHTML = '<tr><td colspan="6">Hiba a felhasználók lekérésekor</td></tr>'; return; }

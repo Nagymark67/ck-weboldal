@@ -52,6 +52,17 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   return false;
 }
 
+function isTrustedSiteOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "https:"
+      && ["cantusokkore.hu", "www.cantusokkore.hu"].includes(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && isAllowedOrigin(origin)) {
@@ -361,6 +372,14 @@ async function rolesFor(username: string) {
 const eventVisibilities = ["mindenki", "tagok_es_tanitvanyok", "csak_tagok"] as const;
 type EventVisibility = typeof eventVisibilities[number];
 type EventAudienceUser = { roles: string[]; status?: string | null; isAllTimeAdmin?: boolean };
+type EventNotification = {
+  title: string;
+  location: string;
+  start_date: string;
+  end_date: string;
+  description: string | null;
+  link: string | null;
+};
 
 function isEventVisibility(value: string): value is EventVisibility {
   return eventVisibilities.includes(value as EventVisibility);
@@ -378,14 +397,32 @@ function canViewEventVisibility(visibility: string, user: EventAudienceUser | nu
   return visibility === "tagok_es_tanitvanyok" && (isMember || isStudent);
 }
 
-async function sendEventCreatedEmail(event: {
-  title: string;
-  location: string;
-  start_date: string;
-  end_date: string;
-  description: string | null;
-  link: string | null;
-}, visibility: EventVisibility) {
+function eventEmailContent(event: EventNotification) {
+  const dateText = new Date(event.start_date).toLocaleString("hu-HU", {
+    timeZone: "Europe/Budapest",
+    dateStyle: "long",
+    timeStyle: "short"
+  });
+  const endText = new Date(event.end_date).toLocaleString("hu-HU", {
+    timeZone: "Europe/Budapest",
+    dateStyle: "long",
+    timeStyle: "short"
+  });
+  const lines = [
+    `Új esemény: ${event.title}`,
+    "",
+    `Időpont: ${dateText} – ${endText}`,
+    `Helyszín: ${event.location}`,
+    event.description ? `\n${event.description}` : "",
+    event.link ? `\nTovábbi információ / jelentkezés: ${event.link}` : ""
+  ].filter(Boolean);
+  return {
+    subject: `Új esemény: ${event.title}`,
+    text: lines.join("\n")
+  };
+}
+
+async function sendEventCreatedEmail(event: EventNotification, visibility: EventVisibility) {
   if (!smtpTransport) return { emailSent: false, emailMessage: "Az e-mail értesítéshez az SMTP nincs beállítva." };
   try {
     const { data, error } = await db
@@ -404,31 +441,14 @@ async function sendEventCreatedEmail(event: {
     }))];
     if (!recipients.length) return { emailSent: false, emailMessage: "Nincs e-mail címmel rendelkező címzett a kiválasztott láthatósághoz." };
 
-    const dateText = new Date(event.start_date).toLocaleString("hu-HU", {
-      timeZone: "Europe/Budapest",
-      dateStyle: "long",
-      timeStyle: "short"
-    });
-    const endText = new Date(event.end_date).toLocaleString("hu-HU", {
-      timeZone: "Europe/Budapest",
-      dateStyle: "long",
-      timeStyle: "short"
-    });
-    const lines = [
-      `Új esemény: ${event.title}`,
-      "",
-      `Időpont: ${dateText} – ${endText}`,
-      `Helyszín: ${event.location}`,
-      event.description ? `\n${event.description}` : "",
-      event.link ? `\nTovábbi információ / jelentkezés: ${event.link}` : ""
-    ].filter(Boolean);
+    const message = eventEmailContent(event);
     const sender = smtpFrom || smtpUser || "";
     await smtpTransport.sendMail({
       from: sender,
       to: sender,
       bcc: recipients,
-      subject: `Új esemény: ${event.title}`,
-      text: lines.join("\n")
+      subject: message.subject,
+      text: message.text
     });
     return { emailSent: true, emailMessage: `Értesítés elküldve ${recipients.length} címzettnek.` };
   } catch (error) {
@@ -579,6 +599,51 @@ app.put("/me/email-preferences", async (req, res) => {
     hasEmail: Boolean(data.email),
     emailNotificationsEnabled: data.email_notifications_enabled !== false
   });
+});
+
+app.post("/admin/email-notification-test", async (req, res) => {
+  if (!isTrustedSiteOrigin(req.get("origin"))) {
+    return res.status(403).json({ message: "A teszt értesítés csak a weboldalról indítható." });
+  }
+  const username = await requireUser(req, res);
+  if (!username) return;
+
+  try {
+    const admin = await rolesFor(username);
+    if (!admin.isAllTimeAdmin) return res.status(403).json({ message: "Ehhez a művelethez all-time admin jogosultság szükséges." });
+    if (!smtpTransport) return res.status(503).json({ message: "Az e-mail értesítéshez az SMTP nincs beállítva." });
+
+    const { data, error } = await db
+      .from("registered_users")
+      .select("email")
+      .eq("username", username)
+      .maybeSingle();
+    if (error) throw error;
+
+    const recipient = typeof data?.email === "string" ? data.email.trim() : "";
+    if (!recipient) return res.status(400).json({ message: "Nincs e-mail cím megadva az adminisztrátori fiókhoz." });
+
+    const start = new Date(Date.now() + 60 * 60 * 1000);
+    const event: EventNotification = {
+      title: "Teszt esemény – e-mail értesítés",
+      location: "Online teszt",
+      start_date: start.toISOString(),
+      end_date: new Date(start.getTime() + 60 * 60 * 1000).toISOString(),
+      description: "Ez egy teszt értesítés. Nem hoz létre valódi naptáreseményt.",
+      link: null
+    };
+    const message = eventEmailContent(event);
+    await smtpTransport.sendMail({
+      from: smtpFrom || smtpUser || "",
+      to: recipient,
+      subject: message.subject,
+      text: message.text
+    });
+    res.json({ success: true, message: "A teszt értesítés elküldve." });
+  } catch (error) {
+    console.error("Email notification test failed", error);
+    res.status(500).json({ message: "A teszt értesítés küldése nem sikerült." });
+  }
 });
 
 app.get("/reserved-statuses", async (_req, res) => {
