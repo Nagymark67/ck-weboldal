@@ -809,20 +809,31 @@
     preferenceLabel.hidden = true;
     emailPreferenceToggle = document.createElement('input');
     emailPreferenceToggle.type = 'checkbox';
+    emailPreferenceToggle.setAttribute('role', 'switch');
     emailPreferenceToggle.disabled = true;
-    preferenceLabel.append(emailPreferenceToggle, document.createTextNode(' Eseményekről szóló e-mail értesítések'));
+    const preferenceTrack = document.createElement('span');
+    preferenceTrack.className = 'switch-track';
+    preferenceTrack.innerHTML = '<span class="switch-thumb"></span>';
+    const preferenceText = document.createElement('span');
+    preferenceText.className = 'switch-label';
+    preferenceText.textContent = 'Eseményekről szóló e-mail értesítések';
+    preferenceLabel.append(emailPreferenceToggle, preferenceTrack, preferenceText);
     emailPreferenceStatus = document.createElement('p');
     emailPreferenceStatus.className = 'email-preference-status';
     emailPreferenceStatus.setAttribute('aria-live', 'polite');
     emailPreferenceStatus.hidden = true;
-    onlineWidget.append(preferenceLabel, emailPreferenceStatus);
     const drawerUtils = document.getElementById('drawerUtils');
     const drawer = document.querySelector('.account-drawer');
     const onlineWidgetMount = drawer || document.body;
 
     if (onlineWidgetMount === drawer && drawerUtils) {
       drawer.insertBefore(onlineWidget, drawerUtils);
+      const preferenceGroup = document.createElement('div');
+      preferenceGroup.className = 'email-preference-group';
+      preferenceGroup.append(preferenceLabel, emailPreferenceStatus);
+      drawerUtils.insertBefore(preferenceGroup, drawerUtils.querySelector('.bug-report-toggle'));
     } else {
+      onlineWidget.append(preferenceLabel, emailPreferenceStatus);
       onlineWidgetMount.appendChild(onlineWidget);
     }
     onlineList = onlineWidget.querySelector('ul');

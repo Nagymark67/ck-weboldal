@@ -61,7 +61,7 @@
   color: var(--ink);
   font-size: .95rem;
   margin-top: 16px;
-  margin-bottom: 32px;
+  margin-bottom: 12px;
   text-align: left;
 }
 .theme-switch:hover {
@@ -100,17 +100,52 @@
   padding-left: 1.1rem;
 }
 .email-preference {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: .5rem;
-  margin-top: .75rem;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
   cursor: pointer;
+  color: var(--ink);
+  font-size: .95rem;
+  text-align: left;
+}
+.email-preference:hover {
+  background: rgba(150, 150, 150, 0.05);
 }
 .email-preference input {
-  margin-top: .2rem;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.email-preference .switch-track {
+  flex: 0 0 42px;
+  background: #ccc;
+}
+.email-preference input:checked + .switch-track {
+  background: var(--wine);
+}
+.email-preference input:checked + .switch-track .switch-thumb {
+  transform: translateX(18px);
+}
+.email-preference input:focus-visible + .switch-track {
+  outline: 2px solid var(--wine);
+  outline-offset: 3px;
+}
+.email-preference input:disabled + .switch-track {
+  opacity: .55;
+}
+.email-preference-group {
+  margin-bottom: 12px;
 }
 .email-preference-status {
-  margin: .35rem 0 0;
+  margin: .35rem 12px 0;
   color: var(--muted);
   font-size: .8rem;
 }
