@@ -67,18 +67,21 @@
 .theme-switch:hover {
   background: rgba(150, 150, 150, 0.05);
 }
-.theme-switch .switch-track {
+.theme-switch .switch-track,
+.email-preference .switch-track {
   position: relative;
   width: 42px;
   height: 24px;
   background: #ccc;
   border-radius: 999px;
   transition: background .3s;
+  flex: 0 0 42px;
 }
 [data-theme="dark"] .theme-switch .switch-track {
   background: var(--wine);
 }
-.theme-switch .switch-thumb {
+.theme-switch .switch-thumb,
+.email-preference .switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
@@ -123,10 +126,6 @@
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
-}
-.email-preference .switch-track {
-  flex: 0 0 42px;
-  background: #ccc;
 }
 .email-preference input:checked + .switch-track {
   background: var(--wine);
