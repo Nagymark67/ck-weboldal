@@ -102,7 +102,10 @@ A [`supabase/config.toml`](./supabase/config.toml) kikapcsolja a Supabase JWT el
 
 ### Opcionális beállítások
 
-**Jelszó-visszaállító e-mailek (SMTP):**
+**E-mail értesítések és jelszó-visszaállítás (SMTP):**
+
+Az esemény létrehozásakor a rendszer a kiválasztott láthatóságnak megfelelő, e-mail címmel rendelkező felhasználóknak is értesítést küld.
+Helyi Express futtatásnál ugyanezeket az `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` és `SMTP_FROM` értékeket környezeti változóként kell beállítani.
 
 ```powershell
 supabase secrets set SMTP_HOST=<smtp szerver>

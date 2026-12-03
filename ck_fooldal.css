@@ -298,7 +298,7 @@ button, .button { cursor: pointer; }
 .modal-close { position: absolute; top: 12px; right: 16px; border: 0; background: transparent; color: var(--wine); font-size: 2rem; cursor: pointer; }
 .modal-card form { display: grid; gap: 8px; }
 .modal-card label { margin-top: 8px; color: var(--wine); font-weight: 700; }
-.modal-card input, .modal-card textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.modal-card input, .modal-card select, .modal-card textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 .bug-report-modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgb(31 8 8 / 55%); }
 .bug-report-modal[hidden] { display: none; }

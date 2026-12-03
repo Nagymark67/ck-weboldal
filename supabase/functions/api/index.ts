@@ -252,7 +252,7 @@ async function checkAndSendCalendarReminders() {
   // Check custom database events
   try {
     const twoDaysAhead = new Date(now.getTime() + 48 * 60 * 60 * 1000).toISOString();
-    const { data: eventsList } = await db.from("calendar_events").select("*").gte("start_date", now.toISOString()).lte("start_date", twoDaysAhead);
+    const { data: eventsList } = await db.from("calendar_events").select("*").eq("visibility", "mindenki").gte("start_date", now.toISOString()).lte("start_date", twoDaysAhead);
     if (Array.isArray(eventsList)) {
       for (const ev of eventsList) {
         const evStart = new Date(ev.start_date);
@@ -350,6 +350,85 @@ async function rolesFor(username: string) {
   const explicit = (data?.user_roles || []).map((entry: { roles?: { role_name?: string } | null }) => entry.roles?.role_name).filter(Boolean) as string[];
   const derived = data?.status === "Cantus Praeses" ? ["cantus_praeses"] : data?.status === "Jegyző" ? ["jegyzo"] : data?.status === "Alapító" ? ["alapito"] : data?.status === "Tag" ? ["tag"] : [];
   return { roles: [...new Set([...explicit.filter((role) => role !== "all-time admin"), ...derived])], isAllTimeAdmin: explicit.includes("all-time admin"), status: data?.status || null };
+}
+
+const eventVisibilities = ["mindenki", "tagok_es_tanitvanyok", "csak_tagok"] as const;
+type EventVisibility = typeof eventVisibilities[number];
+type EventAudienceUser = { roles: string[]; status?: string | null; isAllTimeAdmin?: boolean };
+
+function isEventVisibility(value: string): value is EventVisibility {
+  return eventVisibilities.includes(value as EventVisibility);
+}
+
+function canViewEventVisibility(visibility: string, user: EventAudienceUser | null): boolean {
+  if (visibility === "mindenki") return true;
+  if (!user) return false;
+  if (user.isAllTimeAdmin) return true;
+  const memberStatuses = ["Tag", "Jegyző", "Alapító", "Cantus Praeses"];
+  const memberRoles = ["tag", "jegyzo", "alapito", "cantus_praeses"];
+  const isMember = memberStatuses.includes(user.status || "") || user.roles.some((role) => memberRoles.includes(role));
+  if (visibility === "csak_tagok") return isMember;
+  const isStudent = user.status === "Tanítvány" || user.roles.some((role) => ["tanitvany", "tanítvány"].includes(role));
+  return visibility === "tagok_es_tanitvanyok" && (isMember || isStudent);
+}
+
+async function sendEventCreatedEmail(event: {
+  title: string;
+  location: string;
+  start_date: string;
+  end_date: string;
+  description: string | null;
+  link: string | null;
+}, visibility: EventVisibility) {
+  if (!smtpTransport) return { emailSent: false, emailMessage: "Az e-mail értesítéshez az SMTP nincs beállítva." };
+  try {
+    const { data, error } = await db
+      .from("registered_users")
+      .select("email,status,user_roles(roles(role_name))")
+      .not("email", "is", null);
+    if (error) throw error;
+
+    const recipients = [...new Set((data || []).flatMap((row) => {
+      const roles = (row.user_roles || [])
+        .map((entry: { roles?: { role_name?: string } | null }) => entry.roles?.role_name)
+        .filter(Boolean) as string[];
+      if (typeof row.email !== "string" || !row.email.trim()
+        || !canViewEventVisibility(visibility, { roles, status: row.status })) return [];
+      return [row.email.trim()];
+    }))];
+    if (!recipients.length) return { emailSent: false, emailMessage: "Nincs e-mail címmel rendelkező címzett a kiválasztott láthatósághoz." };
+
+    const dateText = new Date(event.start_date).toLocaleString("hu-HU", {
+      timeZone: "Europe/Budapest",
+      dateStyle: "long",
+      timeStyle: "short"
+    });
+    const endText = new Date(event.end_date).toLocaleString("hu-HU", {
+      timeZone: "Europe/Budapest",
+      dateStyle: "long",
+      timeStyle: "short"
+    });
+    const lines = [
+      `Új esemény: ${event.title}`,
+      "",
+      `Időpont: ${dateText} – ${endText}`,
+      `Helyszín: ${event.location}`,
+      event.description ? `\n${event.description}` : "",
+      event.link ? `\nTovábbi információ / jelentkezés: ${event.link}` : ""
+    ].filter(Boolean);
+    const sender = smtpFrom || smtpUser || "";
+    await smtpTransport.sendMail({
+      from: sender,
+      to: sender,
+      bcc: recipients,
+      subject: `Új esemény: ${event.title}`,
+      text: lines.join("\n")
+    });
+    return { emailSent: true, emailMessage: `Értesítés elküldve ${recipients.length} címzettnek.` };
+  } catch (error) {
+    console.error("New event email failed", error);
+    return { emailSent: false, emailMessage: "Az esemény létrejött, de az e-mail értesítés küldése nem sikerült." };
+  }
 }
 
 async function requireUser(req: express.Request, res: express.Response) {
@@ -812,8 +891,10 @@ app.get("/cron/check-event-reminders", async (_req, res) => {
   }
 });
 
-app.get("/events", async (_req, res) => {
+app.get("/events", async (req, res) => {
   try {
+    const session = await currentUser(req);
+    const viewer = session?.username ? await rolesFor(String(session.username)) : null;
     const { data, error } = await db.from("calendar_events").select("*").order("start_date", { ascending: true });
     if (error) {
       console.warn("Could not fetch calendar_events:", error.message);
@@ -827,8 +908,9 @@ app.get("/events", async (_req, res) => {
       endDate: ev.end_date,
       details: ev.description,
       link: ev.link,
-      createdBy: ev.created_by
-    }));
+      createdBy: ev.created_by,
+      visibility: ev.visibility || "mindenki"
+    })).filter((event) => canViewEventVisibility(event.visibility, viewer));
     res.json({ events: formatted });
   } catch (err) {
     console.error("Fetch events error", err);
@@ -849,13 +931,23 @@ app.post("/events", async (req, res) => {
     const endDateStr = text(req.body?.endDate).trim();
     const details = text(req.body?.details || req.body?.description).trim();
     const link = text(req.body?.link).trim();
+    const visibility = text(req.body?.visibility || "mindenki").trim();
 
     if (!title || !location || !dateStr) {
       return res.status(400).json({ message: "A cím, helyszín és kezdési idő megadása kötelező." });
     }
+    if (!isEventVisibility(visibility)) {
+      return res.status(400).json({ message: "Érvénytelen eseményláthatóság." });
+    }
 
     const start = new Date(dateStr);
     const end = endDateStr ? new Date(endDateStr) : new Date(start.getTime() + 3 * 60 * 60 * 1000);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return res.status(400).json({ message: "Érvényes kezdési és befejezési idő megadása kötelező." });
+    }
+    if (end <= start) {
+      return res.status(400).json({ message: "A befejezésnek a kezdés után kell lennie." });
+    }
     const eventId = text(req.body?.id).trim() || `event-${Date.now()}`;
 
     const record = {
@@ -866,6 +958,7 @@ app.post("/events", async (req, res) => {
       end_date: end.toISOString(),
       description: details ? details.slice(0, 3000) : null,
       link: link ? link.slice(0, 500) : null,
+      visibility,
       created_by: username
     };
 
@@ -875,19 +968,35 @@ app.post("/events", async (req, res) => {
       return res.status(500).json({ message: "Adatbázis hiba", error: error.message });
     }
 
-    // Broadcast push notification to all devices!
-    try {
-      const timeStr = start.toLocaleString("hu-HU", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      sendFcmPushToAll(
-        `Új esemény: ${record.title}`,
-        `${timeStr} · ${record.location}`,
-        { type: "new_event", eventId: record.id }
-      ).catch((err) => console.warn("Background new_event FCM push failed:", err));
-    } catch (pushErr) {
-      console.warn("FCM push send error:", pushErr);
+    if (visibility === "mindenki") {
+      try {
+        const timeStr = start.toLocaleString("hu-HU", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        sendFcmPushToAll(
+          `Új esemény: ${record.title}`,
+          `${timeStr} · ${record.location}`,
+          { type: "new_event", eventId: record.id }
+        ).catch((err) => console.warn("Background new_event FCM push failed:", err));
+      } catch (pushErr) {
+        console.warn("FCM push send error:", pushErr);
+      }
     }
 
-    res.json({ success: true, event: record });
+    const email = await sendEventCreatedEmail(record, visibility);
+    res.json({
+      success: true,
+      event: {
+        id: record.id,
+        title: record.title,
+        location: record.location,
+        date: record.start_date,
+        endDate: record.end_date,
+        details: record.description,
+        link: record.link,
+        visibility: record.visibility,
+        createdBy: record.created_by
+      },
+      ...email
+    });
   } catch (err) {
     console.error("Create event error", err);
     res.status(500).json({ message: "Hiba az esemény létrehozásakor" });
@@ -907,8 +1016,12 @@ app.put("/events/:id", async (req, res) => {
     const endDateStr = text(req.body?.endDate).trim();
     const details = text(req.body?.details || req.body?.description).trim();
     const link = text(req.body?.link).trim();
+    const visibility = text(req.body?.visibility || "mindenki").trim();
     if (!title || !location || !dateStr) {
       return res.status(400).json({ message: "A cím, helyszín és kezdési idő megadása kötelező." });
+    }
+    if (!isEventVisibility(visibility)) {
+      return res.status(400).json({ message: "Érvénytelen eseményláthatóság." });
     }
 
     const start = new Date(dateStr);
@@ -926,7 +1039,8 @@ app.put("/events/:id", async (req, res) => {
       start_date: start.toISOString(),
       end_date: end.toISOString(),
       description: details ? details.slice(0, 3000) : null,
-      link: link ? link.slice(0, 500) : null
+      link: link ? link.slice(0, 500) : null,
+      visibility
     }).eq("id", req.params.id).select("*").maybeSingle();
     if (error) throw error;
     if (!data) return res.status(404).json({ message: "Az esemény nem található." });
@@ -941,6 +1055,7 @@ app.put("/events/:id", async (req, res) => {
         endDate: data.end_date,
         details: data.description,
         link: data.link,
+        visibility: data.visibility || "mindenki",
         createdBy: data.created_by
       }
     });

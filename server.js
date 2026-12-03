@@ -518,10 +518,100 @@ async function userHasRole(username, requiredRoles = []) {
 }
 
 
+const eventVisibilities = new Set(['mindenki', 'tagok_es_tanitvanyok', 'csak_tagok']);
+const eventMemberStatuses = new Set(['Tag', 'Jegyző', 'Alapító', 'Cantus Praeses']);
+const eventMemberRoles = new Set(['tag', 'jegyzo', 'alapito', 'cantus_praeses']);
+
+function isEventVisibility(value) {
+  return eventVisibilities.has(value);
+}
+
+function canViewEventVisibility(visibility, user) {
+  if (visibility === 'mindenki') return true;
+  if (!user) return false;
+  if (user.isAllTimeAdmin) return true;
+  const isMember = eventMemberStatuses.has(user.status) || user.roles.some((role) => eventMemberRoles.has(role));
+  if (visibility === 'csak_tagok') return isMember;
+  const isStudent = user.status === 'Tanítvány' || user.roles.some((role) => ['tanitvany', 'tanítvány'].includes(role));
+  return visibility === 'tagok_es_tanitvanyok' && (isMember || isStudent);
+}
+
+async function getEventVisibilityUser(username) {
+  if (!username) return null;
+  const [rows] = await query(
+    `SELECT u.status, r.role_name FROM registered_users u
+     LEFT JOIN user_roles ur ON ur.user_id = u.id
+     LEFT JOIN roles r ON r.id = ur.role_id
+     WHERE u.username = ?`,
+    [username]
+  );
+  const roles = [...new Set(rows.map((row) => row.role_name).filter(Boolean))];
+  return {
+    status: rows[0]?.status || null,
+    roles,
+    isAllTimeAdmin: roles.includes('all-time admin')
+  };
+}
+
+async function sendEventCreatedEmail(event, visibility) {
+  if (!smtpTransport) return { emailSent: false, emailMessage: 'Az e-mail értesítéshez az SMTP nincs beállítva.' };
+  try {
+    const [rows] = await query(
+      `SELECT u.email, u.status, STRING_AGG(r.role_name, ',') AS roles
+       FROM registered_users u
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+       WHERE u.email IS NOT NULL
+       GROUP BY u.id, u.email, u.status`
+    );
+    const recipients = [...new Set(rows
+      .filter((row) => typeof row.email === 'string' && row.email.trim() && canViewEventVisibility(visibility, {
+        status: row.status,
+        roles: row.roles ? row.roles.split(',') : [],
+        isAllTimeAdmin: row.roles?.split(',').includes('all-time admin')
+      }))
+      .map((row) => row.email.trim()))];
+    if (!recipients.length) return { emailSent: false, emailMessage: 'Nincs e-mail címmel rendelkező címzett a kiválasztott láthatósághoz.' };
+
+    const dateText = new Date(event.date).toLocaleString('hu-HU', {
+      timeZone: 'Europe/Budapest',
+      dateStyle: 'long',
+      timeStyle: 'short'
+    });
+    const endText = new Date(event.endDate).toLocaleString('hu-HU', {
+      timeZone: 'Europe/Budapest',
+      dateStyle: 'long',
+      timeStyle: 'short'
+    });
+    const body = [
+      `Új esemény: ${event.title}`,
+      '',
+      `Időpont: ${dateText} – ${endText}`,
+      `Helyszín: ${event.location}`,
+      event.details ? `\n${event.details}` : '',
+      event.link ? `\nTovábbi információ / jelentkezés: ${event.link}` : ''
+    ].filter(Boolean).join('\n');
+    const sender = process.env.SMTP_FROM || process.env.SMTP_USER;
+    await smtpTransport.sendMail({
+      from: sender,
+      to: sender,
+      bcc: recipients,
+      subject: `Új esemény: ${event.title}`,
+      text: body
+    });
+    return { emailSent: true, emailMessage: `Értesítés elküldve ${recipients.length} címzettnek.` };
+  } catch (err) {
+    console.error('New event email failed:', err);
+    return { emailSent: false, emailMessage: 'Az esemény létrejött, de az e-mail értesítés küldése nem sikerült.' };
+  }
+}
+
 let inMemoryEvents = [];
 
 app.get('/events', async (req, res) => {
   try {
+    const username = req.session?.user || null;
+    const viewer = username ? await getEventVisibilityUser(username) : null;
     const [rows] = await query('SELECT * FROM calendar_events ORDER BY start_date ASC');
     const formatted = (rows || []).map((ev) => ({
       id: ev.id,
@@ -531,12 +621,20 @@ app.get('/events', async (req, res) => {
       endDate: ev.end_date,
       details: ev.description,
       link: ev.link,
-      createdBy: ev.created_by
-    }));
+      createdBy: ev.created_by,
+      visibility: ev.visibility || 'mindenki'
+    })).filter((event) => canViewEventVisibility(event.visibility, viewer));
     return res.json({ events: formatted });
   } catch (err) {
     // If table doesn't exist, return inMemoryEvents
-    return res.json({ events: inMemoryEvents });
+    const username = req.session?.user || null;
+    try {
+      const viewer = username ? await getEventVisibilityUser(username) : null;
+      return res.json({ events: inMemoryEvents.filter((event) => canViewEventVisibility(event.visibility || 'mindenki', viewer)) });
+    } catch (visibilityError) {
+      console.error('Error checking event visibility:', visibilityError);
+      return res.status(500).json({ message: 'Az események lekérése nem sikerült.' });
+    }
   }
 });
 
@@ -544,8 +642,8 @@ app.post('/events', async (req, res) => {
   if (!req.session || !req.session.user) {
     return res.status(401).json({ message: 'Bejelentkezés szükséges' });
   }
-  const username = req.session.user.username;
-  const canManage = (await userHasRole(username, ['cantus_praeses', 'jegyzo'])) || req.session.user.isAllTimeAdmin;
+  const username = req.session.user;
+  const canManage = await userHasRole(username, ['cantus_praeses', 'jegyzo']);
   if (!canManage) {
     return res.status(403).json({ message: 'Nincs jogosultsága eseményt létrehozni' });
   }
@@ -556,8 +654,18 @@ app.post('/events', async (req, res) => {
     return res.status(400).json({ message: 'A cím, helyszín és kezdési idő megadása kötelező.' });
   }
 
+  const visibility = String(req.body.visibility || 'mindenki').trim();
+  if (!isEventVisibility(visibility)) {
+    return res.status(400).json({ message: 'Érvénytelen eseményláthatóság.' });
+  }
   const start = new Date(dateStr);
   const end = endDate ? new Date(endDate) : new Date(start.getTime() + 3 * 60 * 60 * 1000);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return res.status(400).json({ message: 'Érvényes kezdési és befejezési idő megadása kötelező.' });
+  }
+  if (end <= start) {
+    return res.status(400).json({ message: 'A befejezésnek a kezdés után kell lennie.' });
+  }
   const eventId = id || `event-${Date.now()}`;
   const record = {
     id: eventId,
@@ -567,48 +675,54 @@ app.post('/events', async (req, res) => {
     endDate: end.toISOString(),
     details: details || description ? String(details || description).slice(0, 3000) : null,
     link: link ? String(link).slice(0, 500) : null,
+    visibility,
     createdBy: username
   };
 
   try {
     await query(
-      'INSERT INTO calendar_events (id, title, location, start_date, end_date, description, link, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [record.id, record.title, record.location, record.date, record.endDate, record.details, record.link, record.createdBy]
+      'INSERT INTO calendar_events (id, title, location, start_date, end_date, description, link, visibility, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [record.id, record.title, record.location, record.date, record.endDate, record.details, record.link, record.visibility, record.createdBy]
     );
   } catch (dbErr) {
     inMemoryEvents.push(record);
   }
 
-  try {
+  if (visibility === 'mindenki') {
     const timeStr = start.toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     sendFcmPushToAll(
       `Új esemény: ${record.title}`,
       `${timeStr} · ${record.location}`,
       { type: 'new_event', eventId: record.id }
     ).catch(() => {});
-  } catch (pushErr) {}
+  }
 
-  res.json({ success: true, event: record });
+  const email = await sendEventCreatedEmail(record, visibility);
+  res.json({ success: true, event: record, ...email });
 });
 
 app.put('/events/:id', async (req, res) => {
   if (!req.session || !req.session.user) {
     return res.status(401).json({ message: 'Bejelentkezés szükséges' });
   }
-  const username = req.session.user.username;
-  const canManage = (await userHasRole(username, ['cantus_praeses', 'jegyzo'])) || req.session.user.isAllTimeAdmin;
+  const username = req.session.user;
+  const canManage = await userHasRole(username, ['cantus_praeses', 'jegyzo']);
   if (!canManage) {
     return res.status(403).json({ message: 'Nincs jogosultsága eseményt módosítani' });
   }
 
-  const { title, location, date, startDate, endDate, details, description, link } = req.body || {};
+  const { title, location, date, startDate, endDate, details, description, link, visibility: submittedVisibility } = req.body || {};
   const dateStr = date || startDate;
   const start = new Date(dateStr);
   const end = endDate ? new Date(endDate) : new Date(start.getTime() + 3 * 60 * 60 * 1000);
+  const visibility = String(submittedVisibility || 'mindenki').trim();
   const eventTitle = String(title || '').trim();
   const eventLocation = String(location || '').trim();
   if (!eventTitle || !eventLocation || !dateStr || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
     return res.status(400).json({ message: 'A cím, helyszín és érvényes kezdési idő megadása kötelező.' });
+  }
+  if (!isEventVisibility(visibility)) {
+    return res.status(400).json({ message: 'Érvénytelen eseményláthatóság.' });
   }
   if (end <= start) {
     return res.status(400).json({ message: 'A befejezésnek a kezdés után kell lennie.' });
@@ -620,14 +734,15 @@ app.put('/events/:id', async (req, res) => {
     date: start.toISOString(),
     endDate: end.toISOString(),
     details: details || description ? String(details || description).slice(0, 3000) : null,
-    link: link ? String(link).trim().slice(0, 500) : null
+    link: link ? String(link).trim().slice(0, 500) : null,
+    visibility
   };
 
   const inMemoryIndex = inMemoryEvents.findIndex((event) => event.id === record.id);
   try {
     const [rows] = await query(
-      'UPDATE calendar_events SET title = ?, location = ?, start_date = ?, end_date = ?, description = ?, link = ? WHERE id = ? RETURNING id, title, location, start_date, end_date, description, link, created_by',
-      [record.title, record.location, record.date, record.endDate, record.details, record.link, record.id]
+      'UPDATE calendar_events SET title = ?, location = ?, start_date = ?, end_date = ?, description = ?, link = ?, visibility = ? WHERE id = ? RETURNING id, title, location, start_date, end_date, description, link, visibility, created_by',
+      [record.title, record.location, record.date, record.endDate, record.details, record.link, record.visibility, record.id]
     );
     if (rows.length === 0) {
       if (inMemoryIndex === -1) return res.status(404).json({ message: 'Az esemény nem található.' });
@@ -645,6 +760,7 @@ app.put('/events/:id', async (req, res) => {
         endDate: updated.end_date,
         details: updated.description,
         link: updated.link,
+        visibility: updated.visibility || 'mindenki',
         createdBy: updated.created_by
       }
     });
@@ -662,8 +778,8 @@ app.delete('/events/:id', async (req, res) => {
   if (!req.session || !req.session.user) {
     return res.status(401).json({ message: 'Bejelentkezés szükséges' });
   }
-  const username = req.session.user.username;
-  const canManage = (await userHasRole(username, ['cantus_praeses', 'jegyzo'])) || req.session.user.isAllTimeAdmin;
+  const username = req.session.user;
+  const canManage = await userHasRole(username, ['cantus_praeses', 'jegyzo']);
   if (!canManage) {
     return res.status(403).json({ message: 'Nincs jogosultsága eseményt törölni' });
   }
@@ -932,6 +1048,36 @@ async function ensureSchema() {
       );
     `);
     await query('ALTER TABLE posts ADD COLUMN IF NOT EXISTS poll JSONB');
+    await query(`
+      CREATE TABLE IF NOT EXISTS calendar_events (
+        id TEXT PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        location VARCHAR(255) NOT NULL,
+        start_date TIMESTAMPTZ NOT NULL,
+        end_date TIMESTAMPTZ NOT NULL,
+        description TEXT,
+        link TEXT,
+        created_by VARCHAR(100),
+        visibility VARCHAR(40) NOT NULL DEFAULT 'mindenki'
+          CHECK (visibility IN ('mindenki', 'tagok_es_tanitvanyok', 'csak_tagok')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await query("ALTER TABLE calendar_events ADD COLUMN IF NOT EXISTS visibility VARCHAR(40) NOT NULL DEFAULT 'mindenki'");
+    await query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'calendar_events_visibility_check'
+            AND conrelid = 'calendar_events'::regclass
+        ) THEN
+          ALTER TABLE calendar_events
+            ADD CONSTRAINT calendar_events_visibility_check
+            CHECK (visibility IN ('mindenki', 'tagok_es_tanitvanyok', 'csak_tagok'));
+        END IF;
+      END $$;
+    `);
     await query(`
       CREATE TABLE IF NOT EXISTS gallery_images (
         id BIGSERIAL PRIMARY KEY,

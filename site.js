@@ -77,7 +77,21 @@
   const canUploadGallery = (user) => user && (user.isAllTimeAdmin || (user.roles || []).some((role) => ['cantus_praeses', 'jegyzo', 'tag'].includes(role)));
   const canDeleteGallery = (user) => canManageContent(user);
   let canManageEvents = false;
+  let eventViewer = null;
   let rerenderEvents = null;
+  const canViewCalendarEvent = (event, user = eventViewer) => {
+    const visibility = event.visibility || 'mindenki';
+    if (visibility === 'mindenki') return true;
+    if (!user) return false;
+    if (user.isAllTimeAdmin) return true;
+    const roles = user.roles || [];
+    const status = user.status || '';
+    const isMember = ['Tag', 'Jegyző', 'Alapító', 'Cantus Praeses'].includes(status)
+      || roles.some((role) => ['tag', 'jegyzo', 'alapito', 'cantus_praeses'].includes(role));
+    if (visibility === 'csak_tagok') return isMember;
+    const isStudent = status === 'Tanítvány' || roles.includes('tanitvany');
+    return visibility === 'tagok_es_tanitvanyok' && (isMember || isStudent);
+  };
   const nextSong = (from = new Date()) => {
     const date = new Date(from);
     date.setHours(19, 0, 0, 0);
@@ -121,7 +135,7 @@
       d.setDate(d.getDate() + 7);
       if (d.getMonth() === 11 && d.getDate() === 25) d.setDate(d.getDate() + 7);
     }
-    return items.filter((ev) => !deletedEventIds.includes(ev.id));
+    return items.filter((ev) => !deletedEventIds.includes(ev.id) && canViewCalendarEvent(ev));
   }
 
   function normalizeCalendarEvent(event) {
@@ -352,6 +366,7 @@
       document.getElementById('eventEndTime').value = event ? timeInputValue(end) : '22:00';
       document.getElementById('eventDescription').value = event?.details || '';
       document.getElementById('eventLink').value = event?.link || '';
+      document.getElementById('eventVisibility').value = event?.visibility || 'mindenki';
       if (eventModalTitle) eventModalTitle.textContent = event ? 'Esemény szerkesztése' : 'Új esemény';
       if (eventSubmitButton) eventSubmitButton.textContent = event ? 'Módosítások mentése' : 'Esemény hozzáadása';
       if (eventModal) eventModal.hidden = false;
@@ -569,7 +584,8 @@
         date: start.toISOString(),
         endDate: finish.toISOString(),
         details: String(form.get('description') || '').trim(),
-        link: String(form.get('link') || '').trim()
+        link: String(form.get('link') || '').trim(),
+        visibility: String(form.get('visibility') || 'mindenki')
       };
       try {
         if (window.ckApiFetch) {
@@ -580,6 +596,7 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.message || 'Az esemény mentése nem sikerült.');
+          if (!eventId && data.emailSent === false && data.emailMessage) alert(data.emailMessage);
           const normalizedEvent = normalizeCalendarEvent(data.event);
           if (!normalizedEvent) throw new Error('A szerver érvénytelen eseményt küldött vissza.');
           const remoteEvent = { ...normalizedEvent, source: 'remote' };
@@ -889,9 +906,11 @@
     }
 
     const eventButton = document.getElementById('addEventButton');
+    eventViewer = user;
     canManageEvents = Boolean(user && (user.isAllTimeAdmin || (user.roles || []).some((role) => ['cantus_praeses', 'jegyzo'].includes(role))));
     if (eventButton && canManageEvents) eventButton.hidden = false;
     rerenderEvents?.();
+    fetchRemoteEvents();
     if (!user || !authLinks || !loggedInLinks) return;
     authLinks.hidden = true;
     loggedInLinks.hidden = false;

@@ -15,6 +15,12 @@
     <form id="eventForm">
       <label for="eventTitle">Esemény neve</label><input id="eventTitle" name="title" required maxlength="120">
       <label for="eventLocation">Helyszín</label><input id="eventLocation" name="location" required maxlength="160">
+      <label for="eventVisibility">Láthatóság</label>
+      <select id="eventVisibility" name="visibility" required>
+        <option value="mindenki">Mindenkinek</option>
+        <option value="tagok_es_tanitvanyok">Tagoknak és tanítványoknak</option>
+        <option value="csak_tagok">Csak tagoknak</option>
+      </select>
       <label for="eventStartDate">Kezdőnap</label><input id="eventStartDate" name="startDate" type="date" required>
       <label for="eventStartTime">Kezdési idő</label><input id="eventStartTime" name="startTime" type="time" step="60" required>
       <label for="eventEndDate">Befejező nap</label><input id="eventEndDate" name="endDate" type="date" required>
