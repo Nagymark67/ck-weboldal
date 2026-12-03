@@ -323,6 +323,7 @@
     fetchRemoteEvents();
     const yearPicker = document.getElementById('eventYear');
     const calendarTitle = document.getElementById('calendarTitle');
+    const calendarHeading = document.querySelector('.calendar-heading');
     const previousMonth = document.getElementById('previousMonth');
     const nextMonthButton = document.getElementById('nextMonth');
     const noEvents = document.getElementById('noEvents');
@@ -521,24 +522,18 @@
       month = 0;
       renderEvents();
     });
-    previousMonth?.addEventListener('click', () => {
-      if (month === 0) {
-        setYear(Number(yearPicker.value) - 1);
-        month = 11;
-      } else {
-        month -= 1;
-      }
+    // Capture navigation before any button listeners left by an earlier script initialization.
+    calendarHeading?.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('.calendar-nav') : null;
+      if (target !== previousMonth && target !== nextMonthButton) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+
+      const nextDate = new Date(Number(yearPicker.value), month + (target === nextMonthButton ? 1 : -1), 1);
+      month = nextDate.getMonth();
+      setYear(nextDate.getFullYear());
       renderEvents();
-    });
-    nextMonthButton?.addEventListener('click', () => {
-      if (month === 11) {
-        setYear(Number(yearPicker.value) + 1);
-        month = 0;
-      } else {
-        month += 1;
-      }
-      renderEvents();
-    });
+    }, true);
     search?.addEventListener('input', () => renderEvents());
     renderEvents();
     const eventButton = document.getElementById('addEventButton');
