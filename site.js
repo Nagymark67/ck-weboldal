@@ -146,7 +146,10 @@
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.events)) {
-          localStorage.setItem('cantusok-remote-events', JSON.stringify(data.events.map(normalizeCalendarEvent).filter(Boolean)));
+          const remoteEvents = data.events.map(normalizeCalendarEvent)
+            .filter(Boolean)
+            .map((event) => ({ ...event, source: 'remote' }));
+          localStorage.setItem('cantusok-remote-events', JSON.stringify(remoteEvents));
           if (typeof rerenderEvents === 'function') {
             rerenderEvents();
           }
@@ -306,6 +309,11 @@
     const previousMonth = document.getElementById('previousMonth');
     const nextMonthButton = document.getElementById('nextMonth');
     const noEvents = document.getElementById('noEvents');
+    const eventModal = document.getElementById('eventModal');
+    const eventForm = document.getElementById('eventForm');
+    const eventModalTitle = document.getElementById('eventModalTitle');
+    const eventSubmitButton = document.getElementById('eventSubmitButton');
+    let editingEventId = null;
     let month = Number(calendar?.dataset.month ?? new Date().getMonth());
     const setYear = (year) => {
       if (!yearPicker) return;
@@ -329,6 +337,29 @@
       return start < dayEnd && end > dayStart;
     };
     const dateInputValue = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const timeInputValue = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    const openEventEditor = (event = null) => {
+      editingEventId = event?.id || null;
+      eventForm?.reset();
+      const start = event ? new Date(event.date) : selectedCalendarDate;
+      const end = event ? new Date(event.endDate || event.date) : selectedCalendarDate;
+      document.getElementById('eventTitle').value = event?.title || '';
+      document.getElementById('eventLocation').value = event?.location || '';
+      document.getElementById('eventStartDate').value = dateInputValue(start);
+      document.getElementById('eventStartTime').value = event ? timeInputValue(start) : '19:00';
+      document.getElementById('eventEndDate').value = dateInputValue(end);
+      document.getElementById('eventEndDate').min = dateInputValue(start);
+      document.getElementById('eventEndTime').value = event ? timeInputValue(end) : '22:00';
+      document.getElementById('eventDescription').value = event?.details || '';
+      document.getElementById('eventLink').value = event?.link || '';
+      if (eventModalTitle) eventModalTitle.textContent = event ? 'Esemény szerkesztése' : 'Új esemény';
+      if (eventSubmitButton) eventSubmitButton.textContent = event ? 'Módosítások mentése' : 'Esemény hozzáadása';
+      if (eventModal) eventModal.hidden = false;
+    };
+    const closeEventModal = () => {
+      if (eventModal) eventModal.hidden = true;
+      editingEventId = null;
+    };
     let selectedCalendarDate = new Date();
     const renderEventDetails = (visible, selectedDate) => {
       eventList.replaceChildren();
@@ -359,6 +390,14 @@
           const registration = document.createElement('a');
           registration.className = 'button'; registration.href = event.link; registration.target = '_blank'; registration.rel = 'noopener'; registration.textContent = 'Jelentkezési űrlap';
           actions.appendChild(registration);
+        }
+        if (canManageEvents && event.source === 'remote') {
+          const edit = document.createElement('button');
+          edit.type = 'button';
+          edit.className = 'button button-outline';
+          edit.textContent = 'Szerkesztés';
+          edit.addEventListener('click', () => openEventEditor(event));
+          actions.appendChild(edit);
         }
         if (canManageEvents) {
           const remove = document.createElement('button');
@@ -485,20 +524,7 @@
     search?.addEventListener('input', () => renderEvents());
     renderEvents();
     const eventButton = document.getElementById('addEventButton');
-    const eventModal = document.getElementById('eventModal');
-    const eventForm = document.getElementById('eventForm');
-    const closeEventModal = () => { if (eventModal) eventModal.hidden = true; };
-    eventButton?.addEventListener('click', () => {
-      const startDate = document.getElementById('eventStartDate');
-      const startTime = document.getElementById('eventStartTime');
-      const endDate = document.getElementById('eventEndDate');
-      const endTime = document.getElementById('eventEndTime');
-      if (startDate) startDate.value = dateInputValue(selectedCalendarDate);
-      if (startTime) startTime.value = '19:00';
-      if (endDate) { endDate.value = dateInputValue(selectedCalendarDate); endDate.min = dateInputValue(selectedCalendarDate); }
-      if (endTime) endTime.value = '22:00';
-      if (eventModal) eventModal.hidden = false;
-    });
+    eventButton?.addEventListener('click', () => openEventEditor());
     const startDateInput = document.getElementById('eventStartDate');
     const endDateInput = document.getElementById('eventEndDate');
     startDateInput?.addEventListener('change', () => {
@@ -520,15 +546,9 @@
       const endTime = String(form.get('endTime') || '');
       const start = new Date(`${startDate}T${startTime}`);
       const finish = new Date(`${endDate}T${endTime}`);
-      const created = {
-        id: `custom-event-${Date.now()}`,
-        title: String(form.get('title') || '').trim(),
-        location: String(form.get('location') || '').trim(),
-        date: start.toISOString(),
-        endDate: finish.toISOString(),
-        details: String(form.get('description') || '').trim()
-      };
-      if (!created.title || !created.location || Number.isNaN(start.getTime()) || Number.isNaN(finish.getTime())) {
+      const title = String(form.get('title') || '').trim();
+      const location = String(form.get('location') || '').trim();
+      if (!title || !location || Number.isNaN(start.getTime()) || Number.isNaN(finish.getTime())) {
         eventForm.reportValidity();
         return;
       }
@@ -541,27 +561,39 @@
         }
         return;
       }
+      const eventId = editingEventId;
+      const eventPayload = {
+        id: eventId || `custom-event-${Date.now()}`,
+        title,
+        location,
+        date: start.toISOString(),
+        endDate: finish.toISOString(),
+        details: String(form.get('description') || '').trim(),
+        link: String(form.get('link') || '').trim()
+      };
       try {
         if (window.ckApiFetch) {
-          const res = await window.ckApiFetch('/events', {
-            method: 'POST',
+          const res = await window.ckApiFetch(eventId ? `/events/${encodeURIComponent(eventId)}` : '/events', {
+            method: eventId ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(created)
+            body: JSON.stringify(eventPayload)
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.message || 'Az esemény mentése nem sikerült.');
-          const remoteEvent = normalizeCalendarEvent(data.event);
-          if (!remoteEvent) throw new Error('A szerver érvénytelen eseményt küldött vissza.');
-          created.id = remoteEvent.id;
-          const updatedEvents = JSON.parse(localStorage.getItem('cantusok-events') || '[]')
-            .filter((item) => item.id !== created.id);
-          updatedEvents.push(remoteEvent);
-          localStorage.setItem('cantusok-events', JSON.stringify(updatedEvents));
+          const normalizedEvent = normalizeCalendarEvent(data.event);
+          if (!normalizedEvent) throw new Error('A szerver érvénytelen eseményt küldött vissza.');
+          const remoteEvent = { ...normalizedEvent, source: 'remote' };
+          ['cantusok-events', 'cantusok-remote-events'].forEach((storageKey) => {
+            const updatedEvents = JSON.parse(localStorage.getItem(storageKey) || '[]')
+              .filter((item) => item.id !== remoteEvent.id);
+            updatedEvents.push(remoteEvent);
+            localStorage.setItem(storageKey, JSON.stringify(updatedEvents));
+          });
         } else {
           throw new Error('Az esemény API nem érhető el.');
         }
       } catch (err) {
-        console.error('Failed to post event to server:', err);
+        console.error('Failed to save event:', err);
         alert(err.message || 'Az esemény mentése nem sikerült.');
         return;
       }

@@ -59,7 +59,7 @@ app.use((req, res, next) => {
   }
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Access-Control-Allow-Headers", "authorization, apikey, content-type");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   if (req.url === "/api" || req.url.startsWith("/api/")) {
     req.url = req.url.slice(4) || "/";
@@ -891,6 +891,62 @@ app.post("/events", async (req, res) => {
   } catch (err) {
     console.error("Create event error", err);
     res.status(500).json({ message: "Hiba az esemény létrehozásakor" });
+  }
+});
+
+app.put("/events/:id", async (req, res) => {
+  const username = await requireUser(req, res);
+  if (!username) return;
+  const canManage = (await hasRole(username, ["cantus_praeses", "jegyzo"])) || (await hasRole(username, ["all-time admin"]));
+  if (!canManage) return res.status(403).json({ message: "Nincs jogosultsága eseményt módosítani" });
+
+  try {
+    const title = text(req.body?.title).trim();
+    const location = text(req.body?.location).trim();
+    const dateStr = text(req.body?.date || req.body?.startDate).trim();
+    const endDateStr = text(req.body?.endDate).trim();
+    const details = text(req.body?.details || req.body?.description).trim();
+    const link = text(req.body?.link).trim();
+    if (!title || !location || !dateStr) {
+      return res.status(400).json({ message: "A cím, helyszín és kezdési idő megadása kötelező." });
+    }
+
+    const start = new Date(dateStr);
+    const end = endDateStr ? new Date(endDateStr) : new Date(start.getTime() + 3 * 60 * 60 * 1000);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return res.status(400).json({ message: "Érvényes kezdési és befejezési idő megadása kötelező." });
+    }
+    if (end <= start) {
+      return res.status(400).json({ message: "A befejezésnek a kezdés után kell lennie." });
+    }
+
+    const { data, error } = await db.from("calendar_events").update({
+      title: title.slice(0, 255),
+      location: location.slice(0, 255),
+      start_date: start.toISOString(),
+      end_date: end.toISOString(),
+      description: details ? details.slice(0, 3000) : null,
+      link: link ? link.slice(0, 500) : null
+    }).eq("id", req.params.id).select("*").maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ message: "Az esemény nem található." });
+
+    return res.json({
+      success: true,
+      event: {
+        id: data.id,
+        title: data.title,
+        location: data.location,
+        date: data.start_date,
+        endDate: data.end_date,
+        details: data.description,
+        link: data.link,
+        createdBy: data.created_by
+      }
+    });
+  } catch (err) {
+    console.error("Update event error", err);
+    return res.status(500).json({ message: "Hiba az esemény módosításakor." });
   }
 });
 

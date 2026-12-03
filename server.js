@@ -591,6 +591,73 @@ app.post('/events', async (req, res) => {
   res.json({ success: true, event: record });
 });
 
+app.put('/events/:id', async (req, res) => {
+  if (!req.session || !req.session.user) {
+    return res.status(401).json({ message: 'Bejelentkezés szükséges' });
+  }
+  const username = req.session.user.username;
+  const canManage = (await userHasRole(username, ['cantus_praeses', 'jegyzo'])) || req.session.user.isAllTimeAdmin;
+  if (!canManage) {
+    return res.status(403).json({ message: 'Nincs jogosultsága eseményt módosítani' });
+  }
+
+  const { title, location, date, startDate, endDate, details, description, link } = req.body || {};
+  const dateStr = date || startDate;
+  const start = new Date(dateStr);
+  const end = endDate ? new Date(endDate) : new Date(start.getTime() + 3 * 60 * 60 * 1000);
+  const eventTitle = String(title || '').trim();
+  const eventLocation = String(location || '').trim();
+  if (!eventTitle || !eventLocation || !dateStr || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return res.status(400).json({ message: 'A cím, helyszín és érvényes kezdési idő megadása kötelező.' });
+  }
+  if (end <= start) {
+    return res.status(400).json({ message: 'A befejezésnek a kezdés után kell lennie.' });
+  }
+  const record = {
+    id: req.params.id,
+    title: eventTitle.slice(0, 255),
+    location: eventLocation.slice(0, 255),
+    date: start.toISOString(),
+    endDate: end.toISOString(),
+    details: details || description ? String(details || description).slice(0, 3000) : null,
+    link: link ? String(link).trim().slice(0, 500) : null
+  };
+
+  const inMemoryIndex = inMemoryEvents.findIndex((event) => event.id === record.id);
+  try {
+    const [rows] = await query(
+      'UPDATE calendar_events SET title = ?, location = ?, start_date = ?, end_date = ?, description = ?, link = ? WHERE id = ? RETURNING id, title, location, start_date, end_date, description, link, created_by',
+      [record.title, record.location, record.date, record.endDate, record.details, record.link, record.id]
+    );
+    if (rows.length === 0) {
+      if (inMemoryIndex === -1) return res.status(404).json({ message: 'Az esemény nem található.' });
+      inMemoryEvents[inMemoryIndex] = { ...inMemoryEvents[inMemoryIndex], ...record };
+      return res.json({ success: true, event: inMemoryEvents[inMemoryIndex] });
+    }
+    const updated = rows[0];
+    return res.json({
+      success: true,
+      event: {
+        id: updated.id,
+        title: updated.title,
+        location: updated.location,
+        date: updated.start_date,
+        endDate: updated.end_date,
+        details: updated.description,
+        link: updated.link,
+        createdBy: updated.created_by
+      }
+    });
+  } catch (err) {
+    if (inMemoryIndex !== -1) {
+      inMemoryEvents[inMemoryIndex] = { ...inMemoryEvents[inMemoryIndex], ...record };
+      return res.json({ success: true, event: inMemoryEvents[inMemoryIndex] });
+    }
+    console.error('Error updating calendar event:', err);
+    return res.status(500).json({ message: 'Hiba az esemény módosításakor.' });
+  }
+});
+
 app.delete('/events/:id', async (req, res) => {
   if (!req.session || !req.session.user) {
     return res.status(401).json({ message: 'Bejelentkezés szükséges' });
