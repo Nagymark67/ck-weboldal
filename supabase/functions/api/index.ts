@@ -343,13 +343,19 @@ function clearSession(res: express.Response) {
 async function rolesFor(username: string) {
   const { data, error } = await db
     .from("registered_users")
-    .select("status, user_roles(roles(role_name))")
+    .select("status,email,email_notifications_enabled,user_roles(roles(role_name))")
     .eq("username", username)
     .maybeSingle();
   if (error) throw error;
   const explicit = (data?.user_roles || []).map((entry: { roles?: { role_name?: string } | null }) => entry.roles?.role_name).filter(Boolean) as string[];
   const derived = data?.status === "Cantus Praeses" ? ["cantus_praeses"] : data?.status === "Jegyző" ? ["jegyzo"] : data?.status === "Alapító" ? ["alapito"] : data?.status === "Tag" ? ["tag"] : [];
-  return { roles: [...new Set([...explicit.filter((role) => role !== "all-time admin"), ...derived])], isAllTimeAdmin: explicit.includes("all-time admin"), status: data?.status || null };
+  return {
+    roles: [...new Set([...explicit.filter((role) => role !== "all-time admin"), ...derived])],
+    isAllTimeAdmin: explicit.includes("all-time admin"),
+    status: data?.status || null,
+    hasEmail: Boolean(data?.email),
+    emailNotificationsEnabled: data?.email_notifications_enabled !== false
+  };
 }
 
 const eventVisibilities = ["mindenki", "tagok_es_tanitvanyok", "csak_tagok"] as const;
@@ -384,7 +390,7 @@ async function sendEventCreatedEmail(event: {
   try {
     const { data, error } = await db
       .from("registered_users")
-      .select("email,status,user_roles(roles(role_name))")
+      .select("email,status,email_notifications_enabled,user_roles(roles(role_name))")
       .not("email", "is", null);
     if (error) throw error;
 
@@ -392,7 +398,7 @@ async function sendEventCreatedEmail(event: {
       const roles = (row.user_roles || [])
         .map((entry: { roles?: { role_name?: string } | null }) => entry.roles?.role_name)
         .filter(Boolean) as string[];
-      if (typeof row.email !== "string" || !row.email.trim()
+      if (typeof row.email !== "string" || !row.email.trim() || row.email_notifications_enabled === false
         || !canViewEventVisibility(visibility, { roles, status: row.status })) return [];
       return [row.email.trim()];
     }))];
@@ -476,7 +482,25 @@ app.post("/register", async (req, res) => {
     }
     const { error } = await db.from("registered_users").insert({ username, password: await bcrypt.hash(password, 10), status, email });
     if (error) throw error;
-    res.json({ success: true });
+    let signupEmailSent = false;
+    let signupEmailMessage = email ? "Az e-mail értesítéshez az SMTP nincs beállítva." : "Nincs megadva e-mail cím.";
+    if (email && smtpTransport) {
+      const sender = smtpFrom || smtpUser || "";
+      try {
+        await smtpTransport.sendMail({
+          from: sender,
+          to: email,
+          subject: "Sikeres regisztráció – Cantusok Köre",
+          text: `Szia ${username}!\n\nSikeresen regisztráltál a Cantusok Köre weboldalára.\n\nÜdvözlettel,\nCantusok Köre`
+        });
+        signupEmailSent = true;
+        signupEmailMessage = "A regisztrációs visszaigazoló e-mail elküldve.";
+      } catch (mailError) {
+        console.error("Signup confirmation email failed", mailError);
+        signupEmailMessage = "A regisztráció sikerült, de a visszaigazoló e-mail küldése nem sikerült.";
+      }
+    }
+    res.json({ success: true, signupEmailSent, signupEmailMessage });
   } catch (error) {
     console.error("Register error", error);
     res.status(500).json({ message: "Adatbázis hiba!" });
@@ -529,6 +553,32 @@ app.get("/me", async (req, res) => {
     console.error("Me error", error);
     res.status(500).json({ message: "A felhasználói adatok lekérése nem sikerült." });
   }
+});
+
+app.put("/me/email-preferences", async (req, res) => {
+  const username = await requireUser(req, res);
+  if (!username) return;
+  const enabled = req.body?.emailNotificationsEnabled;
+  if (typeof enabled !== "boolean") {
+    return res.status(400).json({ message: "Az e-mail értesítési beállítás érvénytelen." });
+  }
+
+  const { data, error } = await db
+    .from("registered_users")
+    .update({ email_notifications_enabled: enabled })
+    .eq("username", username)
+    .select("email,email_notifications_enabled")
+    .maybeSingle();
+  if (error) {
+    console.error("Email preference update error", error);
+    return res.status(500).json({ message: "Az e-mail beállítás mentése nem sikerült." });
+  }
+  if (!data) return res.status(404).json({ message: "A felhasználó nem található." });
+  res.json({
+    success: true,
+    hasEmail: Boolean(data.email),
+    emailNotificationsEnabled: data.email_notifications_enabled !== false
+  });
 });
 
 app.get("/reserved-statuses", async (_req, res) => {

@@ -99,6 +99,21 @@
   margin: .4rem 0 0;
   padding-left: 1.1rem;
 }
+.email-preference {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  margin-top: .75rem;
+  cursor: pointer;
+}
+.email-preference input {
+  margin-top: .2rem;
+}
+.email-preference-status {
+  margin: .35rem 0 0;
+  color: var(--muted);
+  font-size: .8rem;
+}
 .gallery-delete-button {
   margin-top: .75rem;
 }

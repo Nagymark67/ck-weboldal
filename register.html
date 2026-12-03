@@ -42,8 +42,10 @@
         const response = await window.ckApiFetch('/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: regUsername.value, email: regEmail.value, password: regPassword.value, status: statusSelect.value }) });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-        message.textContent = 'Sikeres regisztráció! Átirányítás…';
-        window.location.href = 'login.html';
+        message.textContent = data.signupEmailSent
+          ? 'Sikeres regisztráció! A visszaigazoló e-mailt elküldtük. Átirányítás…'
+          : `Sikeres regisztráció! ${data.signupEmailMessage || ''} Átirányítás…`;
+        window.setTimeout(() => { window.location.href = 'login.html'; }, 1800);
       } catch (error) { message.textContent = `Hiba: ${error.message}`; await refreshReservedStatuses(); }
     });
   </script>

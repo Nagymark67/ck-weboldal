@@ -272,8 +272,27 @@ app.post('/register', async (req, res) => {
     
     const salt = await bcrypt.genSalt(10);
     const hashed = await bcrypt.hash(password, salt);
-    await query('INSERT INTO registered_users (username, password, status, email) VALUES (?, ?, ?, ?)', [username, hashed, status, email ? String(email).trim().toLowerCase() : null]);
-    res.json({ success: true });
+    const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
+    await query('INSERT INTO registered_users (username, password, status, email) VALUES (?, ?, ?, ?)', [username, hashed, status, normalizedEmail]);
+    let signupEmailSent = false;
+    let signupEmailMessage = normalizedEmail ? 'Az e-mail értesítéshez az SMTP nincs beállítva.' : 'Nincs megadva e-mail cím.';
+    if (normalizedEmail && smtpTransport) {
+      const sender = process.env.SMTP_FROM || process.env.SMTP_USER;
+      try {
+        await smtpTransport.sendMail({
+          from: sender,
+          to: normalizedEmail,
+          subject: 'Sikeres regisztráció – Cantusok Köre',
+          text: `Szia ${username}!\n\nSikeresen regisztráltál a Cantusok Köre weboldalára.\n\nÜdvözlettel,\nCantusok Köre`
+        });
+        signupEmailSent = true;
+        signupEmailMessage = 'A regisztrációs visszaigazoló e-mail elküldve.';
+      } catch (mailError) {
+        console.error('Signup confirmation email failed:', mailError);
+        signupEmailMessage = 'A regisztráció sikerült, de a visszaigazoló e-mail küldése nem sikerült.';
+      }
+    }
+    res.json({ success: true, signupEmailSent, signupEmailMessage });
   } catch (err) {
     console.error('Error in /register:', err && err.stack ? err.stack : err);
     if (err && err.code === '23505') {
@@ -465,7 +484,7 @@ app.get('/me', (req, res) => {
             try {
         
         const [rows] = await query(
-          `SELECT u.status AS user_status, r.role_name FROM registered_users u LEFT JOIN user_roles ur ON ur.user_id = u.id LEFT JOIN roles r ON r.id = ur.role_id WHERE u.username = ?`,
+          `SELECT u.status AS user_status, u.email, u.email_notifications_enabled, r.role_name FROM registered_users u LEFT JOIN user_roles ur ON ur.user_id = u.id LEFT JOIN roles r ON r.id = ur.role_id WHERE u.username = ?`,
           [req.session.user]
         );
     
@@ -483,7 +502,14 @@ app.get('/me', (req, res) => {
       if (s === 'Tag') derivedRoles.push('tag');
     }
     const roles = Array.from(new Set([...explicitRoles, ...derivedRoles]));
-    res.json({ username: req.session.user, roles, status, isAllTimeAdmin });
+    res.json({
+      username: req.session.user,
+      roles,
+      status,
+      isAllTimeAdmin,
+      hasEmail: Boolean(rows[0]?.email),
+      emailNotificationsEnabled: rows[0]?.email_notifications_enabled !== false
+    });
             } catch (err) {
                 console.error('Error fetching roles for /me', err);
         res.json({ username: req.session.user, roles: [], isAllTimeAdmin: false });
@@ -492,6 +518,30 @@ app.get('/me', (req, res) => {
     } else {
         res.status(401).json({ error: 'Not logged in' });
     }
+});
+
+app.put('/me/email-preferences', async (req, res) => {
+  const username = req.session && req.session.user;
+  if (!username) return res.status(401).json({ message: 'Nincs bejelentkezve' });
+  const enabled = req.body && req.body.emailNotificationsEnabled;
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ message: 'Az e-mail értesítési beállítás érvénytelen.' });
+  }
+  try {
+    const [rows] = await query(
+      'UPDATE registered_users SET email_notifications_enabled = ? WHERE username = ? RETURNING email, email_notifications_enabled',
+      [enabled, username]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'A felhasználó nem található.' });
+    res.json({
+      success: true,
+      hasEmail: Boolean(rows[0].email),
+      emailNotificationsEnabled: rows[0].email_notifications_enabled !== false
+    });
+  } catch (err) {
+    console.error('Error updating email notification preference:', err);
+    res.status(500).json({ message: 'Az e-mail beállítás mentése nem sikerült.' });
+  }
 });
 
 
@@ -557,15 +607,15 @@ async function sendEventCreatedEmail(event, visibility) {
   if (!smtpTransport) return { emailSent: false, emailMessage: 'Az e-mail értesítéshez az SMTP nincs beállítva.' };
   try {
     const [rows] = await query(
-      `SELECT u.email, u.status, STRING_AGG(r.role_name, ',') AS roles
+      `SELECT u.email, u.status, u.email_notifications_enabled, STRING_AGG(r.role_name, ',') AS roles
        FROM registered_users u
        LEFT JOIN user_roles ur ON ur.user_id = u.id
        LEFT JOIN roles r ON r.id = ur.role_id
        WHERE u.email IS NOT NULL
-       GROUP BY u.id, u.email, u.status`
+       GROUP BY u.id, u.email, u.status, u.email_notifications_enabled`
     );
     const recipients = [...new Set(rows
-      .filter((row) => typeof row.email === 'string' && row.email.trim() && canViewEventVisibility(visibility, {
+      .filter((row) => typeof row.email === 'string' && row.email.trim() && row.email_notifications_enabled !== false && canViewEventVisibility(visibility, {
         status: row.status,
         roles: row.roles ? row.roles.split(',') : [],
         isAllTimeAdmin: row.roles?.split(',').includes('all-time admin')
@@ -1015,12 +1065,14 @@ async function ensureSchema() {
         password VARCHAR(255) NOT NULL,
         password_reset_required BOOLEAN NOT NULL DEFAULT FALSE,
         email VARCHAR(254),
+        email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE,
         status VARCHAR(255),
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
     await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS password_reset_required BOOLEAN NOT NULL DEFAULT FALSE');
     await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS email VARCHAR(254)');
+    await query('ALTER TABLE registered_users ADD COLUMN IF NOT EXISTS email_notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE');
     await query(`
       CREATE TABLE IF NOT EXISTS roles (
         id BIGSERIAL PRIMARY KEY,

@@ -1,4 +1,7 @@
 (() => {
+  if (window.__cantusSiteInitialized) return;
+  window.__cantusSiteInitialized = true;
+
   const body = document.body;
   const header = document.querySelector('.site-header');
   const savedTheme = localStorage.getItem('cantusok-theme');
@@ -799,11 +802,25 @@
   const isAuthPage = window.location.pathname.includes('login.html') || window.location.pathname.includes('register.html');
   const isAdminPage = window.location.pathname.includes('admin.html');
   let onlineList = null;
+  let emailPreferenceToggle = null;
+  let emailPreferenceStatus = null;
 
   if (!isAuthPage && !isAdminPage) {
     const onlineWidget = document.createElement('aside');
     onlineWidget.className = 'online-users-widget';
     onlineWidget.innerHTML = '<strong>Online felhasználók</strong><ul></ul>';
+    const preferenceLabel = document.createElement('label');
+    preferenceLabel.className = 'email-preference';
+    preferenceLabel.hidden = true;
+    emailPreferenceToggle = document.createElement('input');
+    emailPreferenceToggle.type = 'checkbox';
+    emailPreferenceToggle.disabled = true;
+    preferenceLabel.append(emailPreferenceToggle, document.createTextNode(' Eseményekről szóló e-mail értesítések'));
+    emailPreferenceStatus = document.createElement('p');
+    emailPreferenceStatus.className = 'email-preference-status';
+    emailPreferenceStatus.setAttribute('aria-live', 'polite');
+    emailPreferenceStatus.hidden = true;
+    onlineWidget.append(preferenceLabel, emailPreferenceStatus);
     const drawerUtils = document.getElementById('drawerUtils');
     const drawer = document.querySelector('.account-drawer');
     const onlineWidgetMount = drawer || document.body;
@@ -845,6 +862,38 @@
   const leaveOnlineStatus = () => window.ckApiFetch('/online-leave', { method: 'POST', keepalive: true });
   userPromise.then((user) => {
     if (!user) return;
+    if (emailPreferenceToggle && emailPreferenceStatus) {
+      emailPreferenceToggle.closest('.email-preference').hidden = false;
+      emailPreferenceStatus.hidden = false;
+      emailPreferenceToggle.checked = user.emailNotificationsEnabled !== false;
+      emailPreferenceToggle.disabled = !user.hasEmail;
+      emailPreferenceStatus.textContent = user.hasEmail
+        ? 'Bármikor leiratkozhatsz vagy újra feliratkozhatsz.'
+        : 'E-mail értesítéshez adj meg e-mail címet a fiókodhoz.';
+      emailPreferenceToggle.addEventListener('change', async () => {
+        const previousValue = !emailPreferenceToggle.checked;
+        emailPreferenceToggle.disabled = true;
+        emailPreferenceStatus.textContent = 'Beállítás mentése…';
+        try {
+          const response = await window.ckApiFetch('/me/email-preferences', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailNotificationsEnabled: emailPreferenceToggle.checked })
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(result.message || 'A beállítás mentése nem sikerült.');
+          emailPreferenceToggle.checked = result.emailNotificationsEnabled !== false;
+          emailPreferenceStatus.textContent = emailPreferenceToggle.checked
+            ? 'Feliratkoztál az eseményekről szóló e-mail értesítésekre.'
+            : 'Leiratkoztál az eseményekről szóló e-mail értesítésekről.';
+        } catch (error) {
+          emailPreferenceToggle.checked = previousValue;
+          emailPreferenceStatus.textContent = error.message || 'A beállítás mentése nem sikerült.';
+        } finally {
+          emailPreferenceToggle.disabled = !user.hasEmail;
+        }
+      });
+    }
     sendOnlinePing();
     window.setInterval(sendOnlinePing, 20000);
     window.addEventListener('pagehide', () => {
